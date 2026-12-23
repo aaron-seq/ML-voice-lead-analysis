@@ -36,8 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 #
 # 1.3.0: typographic apostrophes match like straight ones, negation stops at the
 # end of a sentence, and the parser keeps speech it used to drop (wrapped lines,
-# name-and-timestamp headers, numeric cues, AWS punctuation). Transcripts with
-# none of these score as before.
+# name-and-timestamp headers, numeric cues, AWS punctuation). AssemblyAI timings
+# are read as milliseconds. Transcripts with none of these score as before.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding

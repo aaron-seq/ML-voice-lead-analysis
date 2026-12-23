@@ -107,6 +107,28 @@ Ingest a transcript supplied inline. Returns **201** with the full analysis.
 { "title": "Acme — discovery", "transcript": "Rep: Hi...", "owner": "alice", "tags": ["q3"] }
 ```
 
+#### Transcript formats
+
+The format is detected from the content, not the file name.
+
+| Format | Notes |
+|---|---|
+| Plain text | `Name: text`, or `Name 0:12` with the text on the lines below. A line that opens no turn continues the one above, so files wrapped at a fixed width are fine. Without speakers, the text is split into sentences. |
+| WebVTT, SRT | Speakers from `<v Name>` or a leading `Name:`. Whisper's console output (`[00:00.000 --> 00:02.500] text`) works too. |
+| AWS Transcribe JSON | With or without speaker labels |
+| Whisper JSON, `{"segments": [...]}`, `{"turns": [...]}`, `{"messages": [...]}`, or a bare array | Items carry `text` or `content`, and optionally `speaker`, `role`, `start` and `end` in seconds |
+| `{"utterances": [...]}` | As above. Whole-number timings that only make sense as milliseconds (AssemblyAI) are converted. |
+
+- UTF-8, UTF-16 with a byte-order mark, and Windows-1252 are recognised.
+- `role` may be `rep`, `agent`, `assistant`, `sales` or `seller` on one side and
+  `prospect`, `customer`, `client`, `user`, `buyer` or `lead` on the other.
+  Anything else is `unknown`. It identifies turns that have no `speaker`; the
+  role of a named speaker is inferred from what they say.
+- A timing that is negative, not finite, or ends before it starts is treated as
+  missing.
+- Binary files, malformed JSON and unrecognised JSON shapes return
+  `unsupported_format`.
+
 ### `POST /api/v1/calls/upload`  *(analyst)*
 
 Multipart upload. Fields: `file` (required), `title`, `owner`, `tags`

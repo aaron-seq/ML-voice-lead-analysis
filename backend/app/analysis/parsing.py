@@ -194,11 +194,30 @@ def _parse_aws_transcribe(payload: dict[str, Any]) -> Transcript:
                      "aws_transcribe", language)
 
 
+def _in_milliseconds(raw: list[dict[str, Any]]) -> bool:
+    """True when whole-number timings only make sense as milliseconds.
+
+    Tools disagree on the unit under the same key: AssemblyAI ``utterances`` are
+    in milliseconds, Deepgram's in seconds. The words settle it. People speak
+    several characters a second in any language, while milliseconds read as
+    seconds give one character a minute.
+    """
+    spoken = 0
+    length = 0
+    for item in raw:
+        start, end = item["start_s"], item["end_s"]
+        if type(start) is not int or type(end) is not int:
+            return False
+        spoken += len(str(item["text"]))
+        length += max(0, end - start)
+    return length > 10 * spoken
+
+
 def _parse_segment_list(
     payload: dict[str, Any], key: str, source_format: str
 ) -> Transcript:
     """Whisper-style and generic ``{key: [{start, end, text, speaker}]}``."""
-    raw = []
+    raw: list[dict[str, Any]] = []
     for item in payload[key]:
         if isinstance(item, str):
             item = {"text": item}
@@ -218,6 +237,10 @@ def _parse_segment_list(
             "start_s": item.get("start", item.get("start_s")),
             "end_s": item.get("end", item.get("end_s")),
         })
+    if key == "utterances" and _in_milliseconds(raw):
+        for turn in raw:
+            turn["start_s"] /= 1000
+            turn["end_s"] /= 1000
     return _finalise(raw, source_format, payload.get("language", "en"))
 
 
@@ -495,8 +518,8 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
             try:
                 return parse_json(payload)
             except (
-                AttributeError, IndexError, KeyError, RecursionError, TypeError,
-                ValueError,
+                AttributeError, IndexError, KeyError, OverflowError, RecursionError,
+                TypeError, ValueError,
             ) as exc:
                 # The payload's structure is the caller's, so a field of the
                 # wrong shape is their error to fix, not an internal one.

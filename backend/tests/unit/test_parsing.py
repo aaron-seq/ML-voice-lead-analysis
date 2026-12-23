@@ -140,6 +140,31 @@ class TestWhisperAndGenericJson:
         assert transcript.source_format == "whisper"
         assert transcript.segments[1].start_s == 2.0
 
+    @pytest.mark.parametrize(
+        ("scale", "texts"),
+        [
+            # AssemblyAI: whole milliseconds.
+            (1000, ["Hello there, is there any budget for this?", "Yes."]),
+            (1000, ["您好,请问这个项目有预算吗?", "有。"]),
+            # The same call from a tool that rounds to whole seconds.
+            (1, ["Hello there, is there any budget for this?", "Yes."]),
+            (1, ["您好,请问这个项目有预算吗?", "有。"]),
+        ],
+    )
+    def test_utterance_timings_come_out_in_seconds(self, scale, texts):
+        payload = {"utterances": [
+            {"speaker": "A", "text": texts[0], "start": 0, "end": 3 * scale},
+            {"speaker": "B", "text": texts[1], "start": 4 * scale, "end": 5 * scale},
+        ]}
+        transcript = parse_transcript(json.dumps(payload))
+        assert [(s.start_s, s.end_s) for s in transcript.segments] == [(0, 3), (4, 5)]
+
+    def test_fractional_utterance_timings_are_seconds(self):
+        payload = {"utterances": [
+            {"speaker": "A", "text": "Hold on.", "start": 0.5, "end": 900.0},
+        ]}
+        assert parse_transcript(json.dumps(payload)).segments[0].end_s == 900.0
+
     def test_bare_array_is_treated_as_segments(self):
         payload = [{"speaker": "rep", "text": "Hello"}, {"speaker": "p", "text": "Hi"}]
         transcript = parse_transcript(json.dumps(payload))
