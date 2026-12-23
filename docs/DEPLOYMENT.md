@@ -34,13 +34,12 @@ docker run -p 8000:8000 \
 ```bash
 cd backend
 pip install -r requirements.txt -r requirements-postgres.txt
-gunicorn app.main:app \
-  --worker-class uvicorn.workers.UvicornWorker \
-  --workers 4 --bind 0.0.0.0:8000
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
-Note that the rate limiter is per process — with 4 workers the effective limit
-is 4× `RATE_LIMIT_PER_MINUTE`.
+Start one worker the first time on an empty PostgreSQL database: several can
+race to create the tables, which stops the server. The rate limiter is per
+process, so 4 workers allow 4× `RATE_LIMIT_PER_MINUTE`.
 
 ## Frontend
 
