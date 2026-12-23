@@ -131,13 +131,6 @@ class AnalyseTextResponse(BaseModel):
     transcript: Transcript
 
 
-class ErrorResponse(BaseModel):
-    code: str
-    message: str
-    context: dict = Field(default_factory=dict)
-    request_id: str | None = None
-
-
 class HealthComponent(BaseModel):
     ok: bool
     detail: str

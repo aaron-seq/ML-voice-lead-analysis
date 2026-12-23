@@ -46,11 +46,6 @@ class NotFoundError(CallSenseError):
     code = "not_found"
 
 
-class ConflictError(CallSenseError):
-    status_code = 409
-    code = "conflict"
-
-
 class AuthenticationError(CallSenseError):
     status_code = 401
     code = "unauthenticated"
@@ -69,8 +64,3 @@ class RateLimitError(CallSenseError):
 class StorageError(CallSenseError):
     status_code = 502
     code = "storage_error"
-
-
-class AnalysisError(CallSenseError):
-    status_code = 500
-    code = "analysis_failed"

@@ -11,7 +11,6 @@ reproducible from this module.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
@@ -20,12 +19,6 @@ _CONTRACTIONS = {
     "won't": "will not", "can't": "cannot", "n't": " not",
     "'re": " are", "'ve": " have", "'ll": " will", "'m": " am",
 }
-
-
-def normalise(text: str) -> str:
-    """Fold to a comparable form: NFKC, lower-case, collapsed whitespace."""
-    text = unicodedata.normalize("NFKC", text)
-    return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def tokenize(text: str) -> list[str]:
@@ -198,9 +191,3 @@ def is_question(text: str) -> bool:
         "would", "will", "should", "have", "has", "any",
     }
     return tokens[0] in openers
-
-
-def ngrams(tokens: list[str], n: int) -> list[tuple[str, ...]]:
-    if n <= 0 or len(tokens) < n:
-        return []
-    return [tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1)]

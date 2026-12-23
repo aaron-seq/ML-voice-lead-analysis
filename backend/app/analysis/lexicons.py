@@ -360,8 +360,3 @@ wasnt werent hasnt havent hadnt lets thatll theres heres gonna wanna gotta
 yes nope maybe also much many every
 """.split()
 )
-
-FILLER_TOKENS: frozenset[str] = frozenset({
-    "um", "uh", "erm", "ah", "eh", "hmm", "mm", "mhm", "uh-huh", "you know",
-    "i mean", "like", "sort of", "kind of",
-})

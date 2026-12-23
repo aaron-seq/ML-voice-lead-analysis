@@ -207,16 +207,3 @@ class AnalysisEngine:
                 warnings=warnings,
             ),
         )
-
-
-_default_engine: AnalysisEngine | None = None
-
-
-def get_engine() -> AnalysisEngine:
-    """Process-wide default engine, built lazily from settings."""
-    global _default_engine
-    if _default_engine is None:
-        from app.core.config import get_settings
-
-        _default_engine = AnalysisEngine.from_settings(get_settings())
-    return _default_engine

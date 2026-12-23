@@ -84,7 +84,3 @@ def configure_logging(level: str = "INFO", fmt: str = "console") -> None:
 
     logging.getLogger("botocore").setLevel(logging.WARNING)
     logging.getLogger("aiobotocore").setLevel(logging.WARNING)
-
-
-def get_logger(name: str) -> logging.Logger:
-    return logging.getLogger(name)

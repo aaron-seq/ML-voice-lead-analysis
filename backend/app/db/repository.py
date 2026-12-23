@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, case, delete, func, select
+from sqlalchemy import Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFoundError
@@ -491,9 +491,3 @@ class AuditRepository:
     async def recent(self, limit: int = 100) -> list[AuditEvent]:
         stmt = select(AuditEvent).order_by(AuditEvent.at.desc()).limit(limit)
         return list((await self._session.execute(stmt)).scalars().all())
-
-    async def purge_before(self, cutoff: datetime) -> int:
-        result = await self._session.execute(
-            delete(AuditEvent).where(AuditEvent.at < cutoff)
-        )
-        return int(getattr(result, 'rowcount', 0) or 0)
