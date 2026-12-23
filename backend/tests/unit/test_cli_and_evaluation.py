@@ -15,6 +15,7 @@ import pytest
 
 from app.analysis.evaluation import EvaluationReport, evaluate, roc_auc
 from app.cli.main import _force_utf8_output, main, render_analysis
+from app.core.errors import ValidationError
 from tests.conftest import QUALIFIED_CALL, REJECTION_CALL
 
 
@@ -189,6 +190,56 @@ class TestEvaluationHarness:
         report = evaluate(csv_path)
         assert report.n == 0
         assert len(report.errors) == 2
+
+    @pytest.mark.parametrize(
+        ("won", "lost"),
+        [("TRUE", "FALSE"), ("true", "false"), ("Yes", "No"), ("y", "n"),
+         ("1.0", "0.0"), (" 1 ", " 0 ")],
+    )
+    def test_common_booleans(self, labelled_csv, won, lost):
+        labelled_csv.write_text(
+            f"transcript_path,converted\nwon.txt,{won}\nlost.txt,{lost}\n",
+            encoding="utf-8",
+        )
+        report = evaluate(labelled_csv)
+        assert report.by_band["hot"].converted == 1
+        assert report.by_band["disqualified"].converted == 0
+
+    def test_csv_with_a_byte_order_mark(self, labelled_csv):
+        labelled_csv.write_bytes(b"\xef\xbb\xbf" + labelled_csv.read_bytes())
+        assert evaluate(labelled_csv).n == 2
+
+    @pytest.mark.parametrize("value", ["won", "2", "", "TRUE;"])
+    def test_an_unrecognised_outcome_stops_the_run(self, labelled_csv, value):
+        """It used to count as lost, which skews every number in the report."""
+        with labelled_csv.open("a", encoding="utf-8") as handle:
+            handle.write(f"won.txt,{value}\n")
+        with pytest.raises(ValidationError) as exc:
+            evaluate(labelled_csv)
+        assert "row 4 (won.txt)" in exc.value.message
+        assert repr(value) in exc.value.message
+
+    @pytest.mark.parametrize(
+        ("header", "missing"),
+        [("transcript_path,outcome", "converted"),
+         ("path,converted", "transcript_path"),
+         ("transcript_path;converted", "transcript_path or converted"),
+         ("", "transcript_path or converted")],
+    )
+    def test_a_missing_column_stops_the_run(self, labelled_csv, header, missing):
+        labelled_csv.write_text(f"{header}\nwon.txt,1\n", encoding="utf-8")
+        with pytest.raises(ValidationError, match=f"no column named {missing}"):
+            evaluate(labelled_csv)
+
+    def test_a_csv_that_is_not_utf8_stops_the_run(self, labelled_csv):
+        labelled_csv.write_bytes("transcript_path,converted\ncafé,1\n".encode("cp1252"))
+        with pytest.raises(ValidationError, match="UTF-8"):
+            evaluate(labelled_csv)
+
+    def test_transcripts_are_decoded_like_uploads(self, labelled_csv):
+        won = labelled_csv.parent / "won.txt"
+        won.write_text(QUALIFIED_CALL, encoding="utf-16")
+        assert evaluate(labelled_csv).by_band["hot"].converted == 1
 
     def test_empty_report_renders_without_crashing(self):
         assert "Calls evaluated: 0" in EvaluationReport().render()
