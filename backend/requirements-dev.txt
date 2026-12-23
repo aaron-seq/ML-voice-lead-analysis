@@ -1,12 +1,12 @@
 # Includes boto3, so the S3 store is tested and audited rather than skipped.
 -r requirements-s3.txt
 
-pytest==9.1.1
-pytest-asyncio==1.4.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
 pytest-cov==7.1.0
-httpx2==2.13.1
-ruff==0.17.0
-mypy==2.4.0
+httpx2==2.18.1
+ruff==0.17.7
+mypy==2.4.1
 
 # Security tooling, run in CI.
 pip-audit==2.10.1
