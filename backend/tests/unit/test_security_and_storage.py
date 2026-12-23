@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,15 @@ class TestApiKeyRegistry:
     def test_unknown_role_is_refused(self):
         with pytest.raises(ValueError, match="Unknown role"):
             ApiKeyRegistry([f"{VALID_KEY}:wizard"])
+
+    def test_a_malformed_key_list_is_refused_without_repeating_it(self):
+        first, second = f"cs_{'a' * 30}", f"cs_{'b' * 30}"
+        with pytest.raises(ValueError, match="Unknown role") as exc:
+            ApiKeyRegistry([f"{first}:admin;{second}:viewer"])
+        # As printed at startup, chained exceptions included.
+        printed = "".join(traceback.format_exception(exc.value)).lower()
+        assert "a" * 8 not in printed
+        assert "b" * 8 not in printed
 
     def test_repr_does_not_leak_key_material(self):
         registry = ApiKeyRegistry([f"{VALID_KEY}:admin"])

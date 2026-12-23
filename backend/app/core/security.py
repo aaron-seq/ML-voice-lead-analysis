@@ -42,11 +42,15 @@ class Role(IntEnum):
     def parse(cls, value: str) -> Role:
         try:
             return cls[value.strip().upper()]
-        except KeyError as exc:
+        except KeyError:
+            # Says what is expected, not what was found: a wrong separator in
+            # API_KEYS puts the next key here. `from None`, because the KeyError
+            # carries the value too.
             raise ValueError(
-                f"Unknown role '{value}'. Expected one of: "
+                "Unknown role. Expected one of: "
                 + ", ".join(r.name.lower() for r in cls)
-            ) from exc
+                + ". Entries in API_KEYS are separated by commas."
+            ) from None
 
     @property
     def label(self) -> str:
