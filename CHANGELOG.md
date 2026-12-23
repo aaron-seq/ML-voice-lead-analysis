@@ -29,7 +29,8 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
   only.** Set `BIND_ADDRESS` to open them to others.
 - `/health/ready` no longer returns the environment name or the reason for a
   failure. The reason is in the log.
-- A request body over `MAX_UPLOAD_BYTES` plus 1 MB returns 413.
+- A transcript over `MAX_UPLOAD_BYTES` returns 413, not 400, and larger requests are
+  refused before they are read.
 - With three or more speakers and no labels, no talk ratio is reported, instead of
   one that may be wrong (#44).
 - `callsense import` exits with an error if any file failed.
@@ -44,6 +45,7 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
 - "No, we have budget" counts as budget, and "not too expensive" is no objection.
 - Uploads could report success before the database had saved them.
 - A large transcript no longer blocks every other request.
+- Reply times were wrong when someone said "mm-hm" during a long turn.
 - The dashboard's CSV export works with authentication on, and the list refreshes
   after a call is re-analysed.
 - S3 storage lacked its dependency.
