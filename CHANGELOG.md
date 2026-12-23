@@ -19,7 +19,7 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
 - UTF-16 and Windows-1252 files, AssemblyAI JSON, and labels written as
   `00:12 Name:`, `**Name:**` or on a line of their own.
 - Edits and failed uploads are in the audit log.
-- Scores of 27 calls are pinned, and a pull request that moves one has to raise the
+- Scores of 30 calls are pinned, and a pull request that moves one has to raise the
   engine version (#45).
 - One-command setup, a dev container, and issue and pull request templates.
 
@@ -42,6 +42,13 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
   disqualifies a lead. A request not to be contacted always does (#40).
 - Curly apostrophes, wrapped lines and roles given in JSON were ignored, which could
   lose speech or swap the two sides.
+- "Stop calling me" on its own ends a call as not interested, and "no, thank you" to
+  an invite is a refusal even after agreeing a day.
+- Speakers whose name holds a comma, quotes or a phone number, and two speakers in
+  one subtitle cue, were merged with whoever spoke before.
+- Speech that ends in a time ("let's meet Tuesday 10:30") was dropped from files with
+  names and times on a line of their own.
+- Long repetitive transcripts took minutes to analyse.
 - "No, we have budget" counts as budget, and "not too expensive" is no objection.
 - Uploads could report success before the database had saved them.
 - A large transcript no longer blocks every other request.

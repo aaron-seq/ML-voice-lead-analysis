@@ -60,7 +60,7 @@ _SELLER_TEAMS = frozenset({"success", "support", "service", "services"})
 _LABEL_WORD_RE = re.compile(r"[^\W\d_]+")
 
 
-def _role_from_label(speaker: str) -> SpeakerRole | None:
+def role_from_label(speaker: str) -> SpeakerRole | None:
     """The side a speaker label states, or None when it does not state one.
 
     Digits and separators are ignored, so "rep_1", "Prospect 2" and "AGENT-01"
@@ -150,7 +150,7 @@ def _assign(
     explicit = {
         speaker: role
         for speaker in stats
-        if (role := declared.get(speaker) or _role_from_label(speaker)) is not None
+        if (role := declared.get(speaker) or role_from_label(speaker)) is not None
     }
     resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN) | explicit
     unnamed = sorted(

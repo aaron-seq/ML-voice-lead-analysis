@@ -8,8 +8,11 @@ their next call.
 from __future__ import annotations
 
 import re
+import sys
+from bisect import bisect_right
 from collections import Counter, defaultdict
-from itertools import groupby, pairwise
+from functools import cached_property
+from itertools import groupby, islice, pairwise
 from typing import NamedTuple
 
 from app.analysis.lexicons import (
@@ -22,13 +25,17 @@ from app.analysis.lexicons import (
     SLOT_LEAD_INS,
     STOPWORDS,
     VENDOR_NOUNS,
+    WITHDRAWAL_PHRASES,
 )
+from app.analysis.opt_out import as_phrase_match, find_opt_out
 from app.analysis.text import (
     PhraseMatch,
     PhraseMatcher,
+    find_words,
     is_question,
+    quote_around,
     tokenize,
-    truncate_quote,
+    tokens_of,
 )
 from app.domain.models import (
     ActionPriority,
@@ -57,6 +64,7 @@ _OUTCOME_MATCHER = PhraseMatcher([
 ])
 
 _OPT_OUT_MATCHER = PhraseMatcher([(phrase, 1.0, None) for phrase in OPT_OUT_PHRASES])
+_WITHDRAWAL_MATCHER = PhraseMatcher([(p, 1.0, None) for p in WITHDRAWAL_PHRASES])
 
 # Rejections are decisive regardless of anything else agreed on the call, so
 # they outrank the positive outcomes when both fire.
@@ -125,36 +133,107 @@ class _Clause(NamedTuple):
     is_question: bool
 
 
-def _clause_of(
-    text: str, match: PhraseMatch, breaks: re.Pattern[str] = _CLAUSE_BREAK
-) -> _Clause:
-    parts = breaks.split(text)
-    clauses = [tokenize(part) for part in parts]
-    start = 0
-    for i, tokens in enumerate(clauses):
-        if match.start < start + len(tokens):
-            return _Clause(
-                before=tokens[:match.start - start],
-                after=tokens[match.end - start:],
-                following=next(filter(None, clauses[i + 1:]), []),
-                is_question=parts[i].endswith("?"),
+# No rule below looks further than this from the match. The limit keeps the cost
+# of a match constant, however long somebody talks without a full stop.
+_REACH = 40
+
+
+class _Clauses:
+    """A text cut into clauses, for looking around a match."""
+
+    def __init__(self, text: str, breaks: re.Pattern[str]) -> None:
+        self.starts: list[int] = []
+        self.tokens: list[list[str]] = []
+        self._questions: list[bool] = []
+        position = 0
+        for part in breaks.split(text):
+            if tokens := tokenize(part):
+                self.starts.append(position)
+                self.tokens.append(tokens)
+                self._questions.append(part.endswith("?"))
+                position += len(tokens)
+
+    def around(self, match: PhraseMatch) -> _Clause:
+        i = bisect_right(self.starts, match.start) - 1
+        tokens = self.tokens[i]
+        start, end = match.start - self.starts[i], match.end - self.starts[i]
+        return _Clause(
+            before=tokens[max(0, start - _REACH):start],
+            after=tokens[end:end + _REACH],
+            following=(self.tokens[i + 1:i + 2] or [[]])[0][:_REACH],
+            is_question=self._questions[i],
+        )
+
+
+class _Utterance:
+    """What one segment says, split once however many phrases match in it."""
+
+    def __init__(self, seg: TranscriptSegment) -> None:
+        self.seg = seg
+        self.words = find_words(seg.text)
+        self.tokens = tokens_of(self.words)
+
+    @cached_property
+    def clauses(self) -> _Clauses:
+        return _Clauses(self.seg.text, _CLAUSE_BREAK)
+
+    @cached_property
+    def sentences(self) -> _Clauses:
+        return _Clauses(self.seg.text, _SENTENCE_BREAK)
+
+    def opt_outs(self, *, by_rep: bool) -> list[PhraseMatch]:
+        """Requests not to be contacted, or the rep's word that they will not."""
+        return [
+            as_phrase_match(
+                found, start, self.words, CallOutcomeLabel.NOT_INTERESTED.value
             )
-        start += len(tokens)
-    raise ValueError(f"{match.phrase!r} was not matched in this text")
+            for start, tokens in zip(
+                self.clauses.starts, self.clauses.tokens, strict=True
+            )
+            if (found := find_opt_out(" ".join(tokens), by_rep=by_rep))
+        ]
 
 
-def _rejection_targets_a_schedule(text: str, match: PhraseMatch) -> bool:
+def _rejection_targets_a_schedule(said: _Utterance, match: PhraseMatch) -> bool:
     """Whether a rejection phrase is aimed at a date rather than the offering."""
-    # "Stop calling me every week" is an opt-out whatever follows it. "Don't call"
-    # is the exception: "don't call on Monday" does only rule out a day.
-    if match.phrase != "don't call" and any(
-        phrase in match.phrase for phrase in OPT_OUT_PHRASES
+    # "Not interested this month" is still a no.
+    if match.key != CallOutcomeLabel.NOT_A_FIT.value:
+        return False
+    after = said.clauses.around(match).after
+    return not _SCHEDULE_OBJECTS.isdisjoint(after[:_OBJECT_LOOKAHEAD])
+
+
+# "If you're not interested", "it's not that we're not interested": supposed or
+# denied. The word has to govern the phrase, so "if you must know, we're not
+# interested" stays a refusal with or without the comma.
+_SUPPOSED_OR_DENIED = re.compile(
+    r"\b(?:(?:if|unless|whether)"
+    r"|(?:not|isnt|wasnt) (?:that|like|because|saying|to say)(?: that)?"
+    r"|(?:didnt|never|wouldnt) (?:say|said)(?: that)?)"
+    r"(?: (?:you|youre|we|were|i|im|he|hes|she|shes|they|theyre|it|its|this|that|thats"
+    r"|there|theres))?"
+    r"(?: (?:are|is|am|was|really|just|simply|still|actually|probably))*$"
+)
+# "Our current tool doesn't fit how we work" is a reason to buy.
+_WHAT_THEY_USE = re.compile(
+    r"\b(?:current|existing|legacy|old) (?:\w+ )?(?:tool|tools|system|systems|software"
+    r"|solution|platform|setup|process|product|crm|spreadsheets?"
+    rf"|{'|'.join(VENDOR_NOUNS)})(?: (?:just|really|simply|also|is|are))*$"
+)
+
+
+def _is_supposed_or_denied(said: _Utterance, match: PhraseMatch) -> bool:
+    clause = said.clauses.around(match)
+    before = " ".join(clause.before)
+    if _SUPPOSED_OR_DENIED.search(before):
+        return True
+    if match.key != CallOutcomeLabel.NOT_A_FIT.value or (
+        said.seg.role is SpeakerRole.REP
     ):
         return False
-    # Within the clause: in "we're not interested. Don't schedule a demo" the
-    # schedule belongs to the next statement.
-    after = _clause_of(text, match).after
-    return not _SCHEDULE_OBJECTS.isdisjoint(after[:_OBJECT_LOOKAHEAD])
+    # Only what they already have can stop fitting: "it doesn't fit us any more".
+    after = " ".join(clause.after)
+    return bool(_WHAT_THEY_USE.search(before)) or after.endswith(("any more", "anymore"))
 
 
 # Issue #40: "the other vendor said we're not a fit" and "we told the incumbent
@@ -196,18 +275,18 @@ _VENDORS_OWN = re.compile(
 _ANYONE = frozenset({"anyone", "anybody", "anything", "else", "elses"})
 
 
-def _is_between_prospect_and_vendor(text: str, match: PhraseMatch) -> bool:
+def _is_between_prospect_and_vendor(said: _Utterance, match: PhraseMatch) -> bool:
     """Whether a rejection was exchanged with another vendor, not the caller."""
-    clause = _clause_of(text, match)
-    said = {*clause.before, *clause.after}
+    clause = said.clauses.around(match)
+    words = {*clause.before, *clause.after}
     # "... in renewing, and the same goes for you" extends it to the caller.
     if (
         {"and", "or", "nor", "neither"} & set(clause.following[:1])
         or {"same", "goes"} & set(clause.following)
     ):
-        said.update(clause.following)
+        words.update(clause.following)
     # "Like I told the other vendor, ..." repeats it to the caller.
-    if said & (LISTENER_TOKENS | _ANYONE) or {"like", "as"} & set(clause.before):
+    if words & (LISTENER_TOKENS | _ANYONE) or {"like", "as"} & set(clause.before):
         return False
 
     before, after = " ".join(clause.before), " ".join(clause.after)
@@ -223,6 +302,7 @@ def _is_between_prospect_and_vendor(text: str, match: PhraseMatch) -> bool:
 # Where something was said: (segment index, token offset), so that two phrases
 # within one utterance are still ordered correctly.
 Position = tuple[int, int]
+_NEVER: Position = (sys.maxsize, 0)
 
 
 def slot_agreements(transcript: Transcript) -> dict[str, Position]:
@@ -233,38 +313,47 @@ def slot_agreements(transcript: Transcript) -> dict[str, Position]:
     contacting someone who refused, hence the narrow reading: anything unclear
     is not an agreement, and the rejection stands.
     """
-    if any(
-        # tokenize() does not fold a curly apostrophe, and "don't call" is not
-        # one to miss because of how the transcript was exported.
-        _OPT_OUT_MATCHER.find(tokenize(seg.text.replace("\u2019", "'")))
-        for seg in transcript.segments
-    ):
-        # An opt-out is final. "Tuesday works" may even be the removal date.
-        return {}
-    return {
-        seg.speaker.lower(): (seg.index, match.start)
-        for seg in transcript.segments
-        if seg.role is SpeakerRole.PROSPECT
-        for match in _OUTCOME_MATCHER.find(tokenize(seg.text))
-        if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(seg.text, match)
-    }
+    agreements: dict[str, Position] = {}
+    for seg in transcript.segments:
+        said = _Utterance(seg)
+        if (
+            said.opt_outs(by_rep=True)
+            or said.opt_outs(by_rep=False)
+            # Wider than the patterns, as it only keeps a refusal standing.
+            or any(not found.skips for found in _OPT_OUT_MATCHER.find(said.tokens))
+        ):
+            # An opt-out is final. "Tuesday works" may even be the removal date.
+            return {}
+        if seg.role is SpeakerRole.PROSPECT:
+            speaker = seg.speaker.lower()
+            for match in _OUTCOME_MATCHER.find(said.tokens):
+                if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(said, match):
+                    agreements[speaker] = (seg.index, match.start)
+            withdrawn = _WITHDRAWAL_MATCHER.find(said.tokens)
+            if withdrawn and agreements.get(speaker, _NEVER) < (
+                seg.index, withdrawn[-1].start
+            ):
+                del agreements[speaker]
+    return agreements
 
 
-def _is_agreement(text: str, match: PhraseMatch) -> bool:
+def _is_agreement(said: _Utterance, match: PhraseMatch) -> bool:
     """Whether "Tuesday works" is the statement itself.
 
     It has to open its clause, which rules out "I don't think Tuesday works",
     "I'll see if Tuesday works" and "I told Gong Tuesday works" without a list
     of every way to say something other than yes.
     """
-    clause = _clause_of(text, match)
+    clause = said.clauses.around(match)
     if clause.is_question or not SLOT_LEAD_INS.issuperset(clause.before):
         return False
     if (NEGATORS | {"if", "unless"}) & set(clause.after):
         return False
-    # "Tuesday works for Gong" is somebody else's meeting.
-    return clause.after[:1] != ["for"] or clause.after[1:2] in (
-        ["me"], ["us"], ["my"], ["our"]
+    # "Tuesday works better for them" is somebody else's meeting.
+    after = clause.after[:-1] if clause.after[-2:] == ["for", "that"] else clause.after
+    return all(
+        whom in {"me", "us", "my", "our"} for word, whom in pairwise(after)
+        if word == "for"
     )
 
 
@@ -277,10 +366,12 @@ _SELLER_VERDICT = re.compile(
 )
 _FOR_THE_SELLER = re.compile(r"\b(?:for|fit) (?:us|our)\b")
 # Lead-ins that contain a relay cue but introduce the rep's own view.
-_OWN_VIEW = re.compile(r"\b(?:i (?:think|feel)|(?:with|tell|to) you)\b")
+_OWN_VIEW = re.compile(
+    r"\b(?:(?:like|as) i (?:said|mentioned)|i (?:think|feel)|(?:with|tell|to) you)\b"
+)
 
 
-def _is_seller_declining(text: str, match: PhraseMatch) -> bool:
+def _is_seller_declining(said: _Utterance, match: PhraseMatch) -> bool:
     """Whether the rep turned the prospect down, as opposed to relaying a "no".
 
     Only the fit phrases qualify: "not interested" from a rep is the prospect's
@@ -290,16 +381,18 @@ def _is_seller_declining(text: str, match: PhraseMatch) -> bool:
     """
     if match.key != CallOutcomeLabel.NOT_A_FIT.value:
         return False
-    sentence = _clause_of(text, match, _SENTENCE_BREAK)
+    sentence = said.sentences.around(match)
     if sentence.is_question or "if" in sentence.before:
         return False
 
-    clause = _clause_of(text, match)
+    clause = said.clauses.around(match)
     before = " ".join(clause.before)
     verdict = _SELLER_VERDICT.search(before)
-    if verdict and verdict[0].startswith("were") and "we're" not in text.lower():
+    if verdict and verdict[0].startswith("were"):
         # tokenize() folds "we're" into "were": "some teams were not a fit".
-        verdict = None
+        spoken = said.words[match.start - verdict[0].count(" ") - 1]
+        if "'" not in spoken[0]:
+            verdict = None
     judged = " ".join([*tokenize(match.phrase), *clause.after])
     if verdict is None and not _FOR_THE_SELLER.search(judged):
         return False
@@ -308,40 +401,63 @@ def _is_seller_declining(text: str, match: PhraseMatch) -> bool:
 
 
 def _is_taken_back(
-    seg: TranscriptSegment, match: PhraseMatch, agreements: dict[str, Position]
+    said: _Utterance, match: PhraseMatch, agreements: dict[str, Position]
 ) -> bool:
     """Whether a rejection was reversed later in the call by whoever holds it."""
+    seg = said.seg
     agreed: Position | None = None
     if seg.role is SpeakerRole.PROSPECT:
         agreed = agreements.get(seg.speaker.lower())
-    elif seg.role is SpeakerRole.REP and not _is_seller_declining(seg.text, match):
+    elif seg.role is SpeakerRole.REP and not _is_seller_declining(said, match):
         # Relayed on behalf of a prospect. Their own words, if they said it
         # themselves, are checked separately.
         agreed = max(agreements.values(), default=None)
     return agreed is not None and agreed > (seg.index, match.start)
 
 
-def _is_polite_close(
-    transcript: Transcript,
-    seg: TranscriptSegment,
-    match: PhraseMatch,
-    agreements: dict[str, Position],
-) -> bool:
-    """Whether "no, thank you" only declines something extra after a booking.
+# Words that make a question about something extra: "anything else?", "any other
+# questions?", as opposed to "shall I send the invite?".
+_EXTRA = frozenset({
+    "anything", "anyone", "else", "other", "more", "further", "questions",
+})
+_ENDS_IN_THANKS = re.compile(r"(?:^|[.!?,]\s+)(?:thank you|thanks)\b[^.!?]*[.!]?$", re.I)
+# A reply comes within a few segments. The bound keeps long calls linear.
+_REPLY_WITHIN = 50
+
+
+def _polite_closes(
+    transcript: Transcript, agreements: dict[str, Position]
+) -> dict[int, Position]:
+    """Segments where "no, thank you" is no refusal, and from which position on.
 
     "Tuesday works." / "Anything else?" / "No, thank you." ends a good call. It
-    has to come in the turn the speaker agreed the day in, or their next one;
-    any later and it may well be answering "shall I still book it?".
+    has to come in the turn the speaker agreed the day in, or answer that kind of
+    question in their next one. Anything else may be a change of mind.
+
+    "Thank you for your time." / "No, thank you!" returns the thanks.
     """
-    speaker = seg.speaker.lower()
-    agreed = agreements.get(speaker)
-    if match.phrase != "no thank you" or agreed is None:
-        return False
-    if agreed > (seg.index, match.start):
-        return False
-    since = transcript.segments[agreed[0]:seg.index + 1]
-    turns = [name for name, _ in groupby(s.speaker.lower() for s in since)]
-    return turns.count(speaker) <= 2
+    closes: dict[int, Position] = {
+        reply.index: (reply.index, -1)
+        for seg, reply in pairwise(transcript.segments)
+        if seg.speaker != reply.speaker and _ENDS_IN_THANKS.search(seg.text)
+    }
+    for speaker, agreed in agreements.items():
+        nearby = islice(transcript.segments, agreed[0], agreed[0] + _REPLY_WITHIN)
+        turns = [
+            (name, list(said))
+            for name, said in groupby(nearby, key=lambda seg: seg.speaker.lower())
+        ]
+        own = [i for i, (name, _) in enumerate(turns) if name == speaker]
+        closes.update((seg.index, agreed) for seg in turns[0][1])
+        if len(own) > 1:
+            asked = {
+                word
+                for _, said in turns[1:own[1]] for seg in said
+                for word in tokenize(seg.text)
+            }
+            if asked & _EXTRA:
+                closes.update((seg.index, agreed) for seg in turns[own[1]][1])
+    return closes
 
 
 def classify_outcome(transcript: Transcript) -> CallOutcome:
@@ -355,14 +471,20 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     evidence: dict[str, list[Evidence]] = defaultdict(list)
 
     agreements = slot_agreements(transcript)
+    polite = _polite_closes(transcript, agreements)
     said_at: dict[Position, Evidence] = {}
     # (in the prospect's own words, phrase weight, evidence)
     taken_back: list[tuple[bool, float, Evidence]] = []
     rejection_stands = False
 
     for seg in segments:
-        tokens = tokenize(seg.text)
-        for match in _OUTCOME_MATCHER.find(tokens):
+        said = _Utterance(seg)
+        opt_outs: list[PhraseMatch] = []
+        if seg.role is not SpeakerRole.REP:
+            opt_outs += said.opt_outs(by_rep=False)
+        if seg.role is not SpeakerRole.PROSPECT:
+            opt_outs += said.opt_outs(by_rep=True)
+        for match in [*opt_outs, *_OUTCOME_MATCHER.find(said.tokens)]:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
 
@@ -370,10 +492,15 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             # else?" is not a rejection of the offering, and a rejection
             # outranks every positive outcome, so letting one through costs the
             # whole call's classification.
-            if CallOutcomeLabel(label) in REJECTION_OUTCOMES and (
-                _rejection_targets_a_schedule(seg.text, match)
-                or _is_between_prospect_and_vendor(seg.text, match)
-                or _is_polite_close(transcript, seg, match, agreements)
+            is_rejection = CallOutcomeLabel(label) in REJECTION_OUTCOMES
+            if is_rejection and match not in opt_outs and (
+                _rejection_targets_a_schedule(said, match)
+                or _is_supposed_or_denied(said, match)
+                or _is_between_prospect_and_vendor(said, match)
+                or (
+                    match.phrase == "no thank you"
+                    and polite.get(seg.index, _NEVER) < (seg.index, match.start)
+                )
             ):
                 continue
 
@@ -386,7 +513,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             scores[label] += weight
             found = Evidence(
                 segment_index=seg.index,
-                quote=truncate_quote(seg.text),
+                quote=quote_around(seg.text, said.words, match),
                 speaker=seg.speaker,
                 role=seg.role,
                 start_s=seg.start_s,
@@ -395,8 +522,8 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             evidence[label].append(found)
             said_at[seg.index, match.start] = found
 
-            if CallOutcomeLabel(label) in REJECTION_OUTCOMES:
-                if _is_taken_back(seg, match, agreements):
+            if is_rejection:
+                if _is_taken_back(said, match, agreements):
                     taken_back.append(
                         (seg.role is SpeakerRole.PROSPECT, match.weight, found)
                     )

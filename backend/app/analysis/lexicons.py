@@ -300,9 +300,8 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
         ("documentation", 0.6), ("case study", 0.6),
     ],
     "not_interested": [
+        # Requests not to be contacted are in `opt_out.py`.
         ("not interested", 0.95), ("no thank you", 0.85),
-        ("please remove me", 0.95), ("stop calling", 0.95),
-        ("take me off", 0.9), ("don't call", 0.9),
     ],
     "not_a_fit": [
         ("not a fit", 0.9), ("doesn't fit", 0.85),
@@ -332,6 +331,14 @@ SLOT_LEAD_INS: frozenset[str] = frozenset({
     "oh", "next", "this", "i", "think", "guess",
 })
 
+# After agreeing a day: calling it off again. Only used to let an earlier
+# rejection stand.
+WITHDRAWAL_PHRASES: tuple[str, ...] = (
+    "changed my mind", "change my mind", "on second thought", "on second thoughts",
+    "cancel that", "cancel it", "forget it", "never mind", "nevermind", "scrap that",
+    "doesn't work after all", "can't make it after all",
+)
+
 # Words before "you're not a fit" that show the rep is repeating, supposing or
 # denying it rather than deciding it. Negators do the same.
 RELAY_CUES: frozenset[str] = frozenset({
@@ -340,9 +347,9 @@ RELAY_CUES: frozenset[str] = frozenset({
     "felt", "assume", "worried", "if", "whether", "unless",
 })
 
-# Asking not to be contacted, or the rep confirming it. Wider than the opt-outs
-# in "not_interested" because these never create a rejection; they only stop
-# one from being taken back.
+# Hints that somebody asked not to be contacted. Wider than the patterns in
+# `opt_out.py` because these never create a rejection; they only stop one from
+# being taken back.
 OPT_OUT_PHRASES: tuple[str, ...] = (
     "remove me", "remove us", "remove you",
     "take me off", "take us off", "take you off",
@@ -351,6 +358,7 @@ OPT_OUT_PHRASES: tuple[str, ...] = (
     "don't call", "do not call", "never call",
     "don't contact", "do not contact", "unsubscribe", "opt out",
     "leave me alone", "leave us alone", "lose my number",
+    "delete my", "delete our data", "erase my", "erase our data",
 )
 
 # Someone else who sells to the prospect. Singular nouns that can only mean a

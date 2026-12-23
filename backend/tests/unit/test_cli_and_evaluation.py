@@ -69,6 +69,13 @@ class TestAnalyseCommand:
         ]) == 0
         assert json.loads(out_path.read_text())["call_id"] == "acme-call"
 
+    def test_a_folder_that_does_not_exist_is_an_error(
+        self, transcript_file, tmp_path, capsys
+    ):
+        out_path = tmp_path / "missing" / "result.json"
+        assert main(["analyse", str(transcript_file), "--out", str(out_path)]) == 1
+        assert "cannot write" in capsys.readouterr().err
+
     def test_missing_file_exits_non_zero(self, tmp_path, capsys):
         assert main(["analyse", str(tmp_path / "nope.txt")]) == 2
         assert "no such file" in capsys.readouterr().err

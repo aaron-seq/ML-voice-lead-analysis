@@ -23,8 +23,8 @@ from app.analysis.text import (
     PhraseMatch,
     PhraseMatcher,
     find_words,
-    tokenize,
-    truncate_quote,
+    quote_around,
+    tokens_of,
 )
 from app.domain.models import (
     Evidence,
@@ -112,15 +112,11 @@ _DENIABLE_OBJECTIONS: frozenset[str] = frozenset({
     "costs too much", "budget is tight", "budget constraints", "hard to justify",
     "too busy", "already have", "security concerns", "startup risk",
     "too complicated", "steep learning curve", "hard to implement", "disruptive",
+    "happy with our current", "locked into", "under contract",
 })
 _OPINION_VERBS: frozenset[str] = frozenset({
     "think", "believe", "feel", "find", "say", "saying",
 })
-
-
-def _words_if_negated(text: str, tokens: list[str]) -> list[re.Match[str]]:
-    """The words of ``text``, or nothing when no negator will ask for them."""
-    return [] if NEGATORS.isdisjoint(tokens) else find_words(text)
 
 
 def _negators_before(
@@ -193,11 +189,11 @@ def _is_denied(
 
 
 def _evidence_for(
-    segment: TranscriptSegment, match: PhraseMatch, quote_source: str
+    segment: TranscriptSegment, words: list[re.Match[str]], match: PhraseMatch
 ) -> Evidence:
     return Evidence(
         segment_index=segment.index,
-        quote=truncate_quote(quote_source),
+        quote=quote_around(segment.text, words, match),
         speaker=segment.speaker,
         role=segment.role,
         start_s=segment.start_s,
@@ -216,14 +212,14 @@ def detect_signals(transcript: Transcript) -> list[Signal]:
 
     for seg in transcript.segments:
         role_weight = _ROLE_WEIGHT[seg.role]
-        tokens = tokenize(seg.text)
-        words = _words_if_negated(seg.text, tokens)
+        words = find_words(seg.text)
+        tokens = tokens_of(words)
         for match in _SIGNAL_MATCHER.find(tokens):
             if _is_negated(words, tokens, match.start):
                 continue
             signal_type: SignalType = match.key  # type: ignore[assignment]
             strength = match.weight * role_weight
-            hits[signal_type].append((strength, _evidence_for(seg, match, seg.text)))
+            hits[signal_type].append((strength, _evidence_for(seg, words, match)))
 
     signals: list[Signal] = []
     for signal_type, entries in hits.items():
@@ -263,8 +259,8 @@ def detect_objections(
 
     for seg in transcript.segments:
         role_weight = _OBJECTION_ROLE_WEIGHT[seg.role]
-        tokens = tokenize(seg.text)
-        words = _words_if_negated(seg.text, tokens)
+        words = find_words(seg.text)
+        tokens = tokens_of(words)
         settled_at = settled.get(seg.speaker.lower(), (-1, -1))
         for match in _OBJECTION_MATCHER.find(tokens):
             if (seg.index, match.start) < settled_at or _is_denied(
@@ -274,7 +270,7 @@ def detect_objections(
             category: ObjectionCategory = match.key  # type: ignore[assignment]
             severity = match.weight * role_weight
             hits[category].append(
-                (severity, _evidence_for(seg, match, seg.text), seg.index)
+                (severity, _evidence_for(seg, words, match), seg.index)
             )
 
     objections: list[Objection] = []

@@ -133,9 +133,13 @@ def cmd_analyse(args: argparse.Namespace) -> int:
         print(render_analysis(analysis, colour=colour))
 
     if args.out:
-        Path(args.out).write_text(
-            json.dumps(analysis.model_dump(mode="json"), indent=2), encoding="utf-8"
-        )
+        try:
+            Path(args.out).write_text(
+                json.dumps(analysis.model_dump(mode="json"), indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            print(f"error: cannot write {args.out}: {exc.strerror}", file=sys.stderr)
+            return 1
         print(f"  Written to {args.out}")
     return 0
 

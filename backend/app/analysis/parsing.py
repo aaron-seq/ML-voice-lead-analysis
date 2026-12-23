@@ -19,17 +19,20 @@ from __future__ import annotations
 import codecs
 import json
 import re
+from bisect import bisect
 from collections import Counter
 from typing import Any
 
+from app.analysis.diarization import role_from_label
 from app.analysis.lexicons import STOPWORDS
 from app.analysis.text import clean_transcript_text, split_sentences
 from app.core.errors import EmptyTranscriptError, UnsupportedFormatError
 from app.domain.models import SpeakerRole, Transcript, TranscriptSegment
 
-# A speaker name starts with a letter of any script ("Élodie", "Прия") and holds
-# no sentence punctuation. Its length is bounded, which bounds backtracking.
-_NAME = r"(?P<speaker>[^\W\d_][^:<>\[\]{}\"\u201c\u201d?!,;*\t]{0,40}?)"
+# A speaker name starts with a letter of any script ("Élodie", "Прия") and does not
+# end a sentence, or it is a phone number. Its length is bounded, which bounds
+# backtracking. `_reads_as_name` is stricter about what it accepts.
+_NAME = r"(?P<speaker>[^\W\d_][^:<>\[\]{}?!;*\t]{0,80}?|\+\d[\d ().-]{5,20})"
 _SPEAKER_LINE_RE = re.compile(
     # "[00:12] Rep: hi", "00:12 Rep: hi" and, in Markdown, "**Rep:** hi".
     r"^\s*(?:\[?(?P<ts>(?<=\[)[\d:.,]+|\d{1,3}(?::\d{2}){1,2})(?:\]\s*|\s+))?(?:\*\*)?"
@@ -47,7 +50,7 @@ _VTT_CUE_RE = re.compile(
 )
 # Tag and annotation patterns exclude their own opening character, here and in
 # text.py: a match never scans past the next opener, which keeps parsing linear.
-_VTT_VOICE_RE = re.compile(r"<v\s([^<>]+)>", re.IGNORECASE)
+_VTT_VOICE_RE = re.compile(r"<v(?:\.[^\s<>]+)?\s([^<>]+)>", re.IGNORECASE)
 _VTT_TAG_RE = re.compile(r"</?[a-z][^<>]*>")
 _VTT_COMMENT_RE = re.compile(r"(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)")
 
@@ -69,6 +72,9 @@ _ROLES: dict[str, SpeakerRole] = {
 
 # Beyond any clock a transcript could use, epoch milliseconds included.
 _MAX_OFFSET = 1e13
+
+# Where other tools put the words of a segment.
+_TEXT_KEYS = ("text", "content", "transcript", "message", "utterance", "sentence")
 
 
 def _timestamp_to_seconds(value: str) -> float | None:
@@ -219,16 +225,20 @@ def _parse_segment_list(
 ) -> Transcript:
     """Whisper-style and generic ``{key: [{start, end, text, speaker}]}``."""
     raw: list[dict[str, Any]] = []
-    for item in payload[key]:
+    for number, item in enumerate(payload[key], start=1):
         if isinstance(item, str):
             item = {"text": item}
         if not isinstance(item, dict):
-            continue
-        text = item.get("text") or item.get("content") or ""
+            raise UnsupportedFormatError(f"Cannot read segment {number}")
+        text = next(filter(None, map(item.get, _TEXT_KEYS)), "")
         if isinstance(text, (dict, list)):
             raise UnsupportedFormatError("Segment text must be a string")
         label = str(item.get("role") or "")
-        role = _ROLES.get(label.strip().lower(), SpeakerRole.UNKNOWN)
+        role = (
+            _ROLES.get(label.strip().lower())
+            or role_from_label(label)
+            or SpeakerRole.UNKNOWN
+        )
         # Chat-style exports name nobody: the role is what tells turns apart.
         nameless = label if role is SpeakerRole.UNKNOWN else role.value
         raw.append({
@@ -288,11 +298,17 @@ def _clean_lines(content: str) -> list[str]:
 
 def _reads_as_name(label: str) -> bool:
     """False for the start of a sentence, such as "and the thing is: price"."""
-    words = label.split()
+    if label.startswith("+"):
+        return True
+    words = [word.strip("\"\u201c\u201d',.()") or word for word in label.split()]
+    opens_a_sentence = words[0].lower() in STOPWORDS
+    if len(label) > 40 or any(mark in label for mark in ",\"\u201c\u201d"):
+        # "Karel Novák, CFO", but not "We need three things, honestly".
+        return not opens_a_sentence and words[0][0].isupper() and words[-1][0].isupper()
     return (
         len(words) == 1
         or not (words[0][0].islower() or words[-1][0].islower())
-        or STOPWORDS.isdisjoint(words)
+        or not (opens_a_sentence or STOPWORDS.intersection(words))
     )
 
 
@@ -319,6 +335,33 @@ def _find_turns(pattern: re.Pattern[str], lines: list[str]) -> dict[int, re.Matc
         )
 
     return {i: m for i, m in matches.items() if i in recurring or is_speaker(m)}
+
+
+def _without_times_in_speech(
+    headers: dict[int, re.Match[str]], line_count: int
+) -> dict[int, re.Match[str]]:
+    """Drop lines like "Let's meet Tuesday 10:30" from the "Name 0:12" headers.
+
+    A label that appears once is speech when nothing is said under it, or when
+    its time does not fit between the headers around it.
+    """
+    seen = Counter(m["speaker"].lower() for m in headers.values())
+    numbers = [i for i in headers if seen[headers[i]["speaker"].lower()] > 1]
+    times = [_timestamp_to_seconds(headers[i]["ts"]) or 0.0 for i in numbers]
+
+    def is_header(i: int) -> bool:
+        if seen[headers[i]["speaker"].lower()] > 1:
+            return True
+        time = _timestamp_to_seconds(headers[i]["ts"]) or 0.0
+        after = bisect(numbers, i)
+        return (
+            i + 1 < line_count
+            and i + 1 not in headers
+            and (after == 0 or times[after - 1] <= time)
+            and (after == len(times) or time <= times[after])
+        )
+
+    return {i: m for i, m in headers.items() if is_header(i)}
 
 
 # --------------------------------------------------------------------------
@@ -372,27 +415,60 @@ def _subtitle_cues(
 def parse_subtitles(content: str) -> Transcript:
     """WebVTT / SRT. Cue numbers and styling blocks are discarded."""
     is_vtt = "WEBVTT" in content[:64].upper()
-    raw: list[dict[str, Any]] = []
-    for timing, lines in _subtitle_cues(content, is_vtt):
-        text = " ".join(lines)
-        voice = _VTT_VOICE_RE.search(text)
-        text = _VTT_TAG_RE.sub("", _VTT_VOICE_RE.sub("", text))
-        raw.append({
-            "speaker": voice.group(1).strip() if voice else "unknown",
-            "text": text.strip(),
-            "start_s": _timestamp_to_seconds(timing.group("start")),
-            "end_s": _timestamp_to_seconds(timing.group("end")),
-        })
-
-    if not raw:
+    cues = _subtitle_cues(content, is_vtt)
+    if not cues:
         raise UnsupportedFormatError("No subtitle cues found")
 
+    # (cue number, voice tag or None, text): one per voice, or per line without one.
+    said: list[tuple[int, str | None, str]] = []
+    for number, (_, lines) in enumerate(cues):
+        untagged, *voices = _VTT_VOICE_RE.split("\n".join(lines))
+        said += [(number, None, line) for line in untagged.split("\n")]
+        said += [
+            (number, name.strip(), text.replace("\n", " "))
+            for name, text in zip(voices[::2], voices[1::2], strict=True)
+        ]
+    said = [(cue, name, _VTT_TAG_RE.sub("", text).strip()) for cue, name, text in said]
+
     # A leading "Name:" inside the cue is a common diarisation convention.
-    labels = _find_turns(_SPEAKER_LINE_RE, [cue["text"] for cue in raw])
-    for i, label in labels.items():
-        if raw[i]["speaker"] == "unknown" and len(label["speaker"]) <= 25:
-            raw[i].update(speaker=label["speaker"], text=label["text"])
+    labels = _find_turns(
+        _SPEAKER_LINE_RE, ["" if name else text for _, name, text in said]
+    )
+    turns: list[list[dict[str, Any]]] = [[] for _ in cues]
+    for i, (number, name, text) in enumerate(said):
+        if label := labels.get(i):
+            name, text = label["speaker"], label["text"]
+        if name or not turns[number]:
+            turns[number].append({"speaker": name or "unknown", "text": text})
+        else:
+            turns[number][-1]["text"] += f" {text}"
+
+    raw: list[dict[str, Any]] = []
+    for (timing, _), spoken in zip(cues, turns, strict=True):
+        raw += _share_time(timing, [turn for turn in spoken if turn["text"].strip()])
     return _finalise(raw, "vtt" if is_vtt else "srt")
+
+
+def _share_time(
+    timing: re.Match[str], turns: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Give each of a cue's turns its part of the cue, by length.
+
+    The file says only when the cue starts and ends. With the full time for each,
+    two speakers would seem to talk over each other.
+    """
+    start = _timestamp_to_seconds(timing.group("start"))
+    end = _timestamp_to_seconds(timing.group("end"))
+    if start is None or end is None or len(turns) < 2:
+        return [turn | {"start_s": start, "end_s": end} for turn in turns]
+    total = sum(len(turn["text"]) for turn in turns)
+    shared = []
+    for turn in turns:
+        until = start + (end - start) * len(turn["text"]) / total
+        total -= len(turn["text"])
+        shared.append(turn | {"start_s": start, "end_s": until})
+        start = until
+    return shared
 
 
 # --------------------------------------------------------------------------
@@ -417,7 +493,7 @@ def parse_text(content: str) -> Transcript:
 
     turns = max(
         _find_turns(_SPEAKER_LINE_RE, lines),
-        _find_turns(_SPEAKER_HEADER_RE, lines),
+        _without_times_in_speech(_find_turns(_SPEAKER_HEADER_RE, lines), len(lines)),
         key=len,
     )
     speakers = Counter(m["speaker"].lower() for m in turns.values())

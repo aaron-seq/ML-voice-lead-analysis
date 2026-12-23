@@ -11,6 +11,7 @@ import pytest
 
 from app.analysis.parsing import parse_transcript
 from app.core.errors import EmptyTranscriptError, UnsupportedFormatError
+from app.domain.models import SpeakerRole
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "transcripts"
 
@@ -496,3 +497,107 @@ class TestUnexpectedInput:
     def test_binary_files_are_refused(self):
         with pytest.raises(UnsupportedFormatError, match="binary"):
             parse_transcript(random.Random(0).randbytes(5000))
+
+
+class TestEverySpeakerIsTheirOwn:
+    """Words credited to somebody else can turn one person's refusal into
+    another's to take back."""
+
+    @pytest.mark.parametrize("label", [
+        "Karel Novák, CFO",
+        'Robert "Bob" Tables',
+        "Robert “Bob” Tables",
+        "+420 777 123 456",
+        "Maria Fernanda de la Cruz Rodriguez Hernandez, VP Sales Operations",
+    ])
+    def test_a_label_that_appears_once(self, label):
+        assert turns(
+            "Tom: Hi all, this is Tom calling from Northwind.\n"
+            "Zoë: Hi. We have budget and we need this.\n"
+            f"{label}: I'm not interested.\n"
+            "Tom: Understood. Zoë?\n"
+            "Zoë: Tuesday works.\n"
+        )[2] == (label, "I'm not interested.")
+
+    @pytest.mark.parametrize("speech", [
+        "We need three things, honestly: price, support and speed.",
+        'He called it "the plan": nobody liked it.',
+        "And, to be fair, one more thing: the deadline.",
+    ])
+    def test_speech_with_a_comma_or_quotes_before_a_colon(self, speech):
+        parsed = turns(
+            f"Rep: Go on.\nProspect: Well.\n{speech}\nRep: I see.\nProspect: Yes.\n"
+        )
+        assert parsed[1] == ("Prospect", f"Well. {speech}")
+
+    def test_two_voices_in_one_cue(self):
+        assert turns(
+            "WEBVTT\n\n00:01.000 --> 00:04.000\n"
+            "<v Rep>Would you like a demo?</v>\n"
+            "<v Ana>We're not interested.</v>\n\n"
+            "00:05.000 --> 00:06.000\n<v Bob>Tuesday works.</v>\n"
+        ) == [
+            ("Rep", "Would you like a demo?"),
+            ("Ana", "We're not interested."),
+            ("Bob", "Tuesday works."),
+        ]
+
+    def test_text_before_the_first_voice_is_kept(self):
+        assert turns(
+            "WEBVTT\n\n00:01.000 --> 00:04.000\nHello. <v Ana>Hi there.</v>\n"
+        ) == [("unknown", "Hello."), ("Ana", "Hi there.")]
+
+    def test_two_named_lines_in_one_srt_cue(self):
+        assert turns(
+            "1\n00:00:01,000 --> 00:00:04,000\n"
+            "Rep: Would you like a demo?\nAna: We're not interested.\n\n"
+            "2\n00:00:05,000 --> 00:00:06,000\nRep: Why is that?\n\n"
+            "3\n00:00:07,000 --> 00:00:08,000\nAna: No need\nfor it.\n"
+        ) == [
+            ("Rep", "Would you like a demo?"),
+            ("Ana", "We're not interested."),
+            ("Rep", "Why is that?"),
+            ("Ana", "No need for it."),
+        ]
+
+
+class TestNothingIsLeftOut:
+    def test_speech_that_ends_in_a_time(self):
+        assert turns(
+            "Ravi Shah  0:12\nLet's meet Tuesday 10:30\n\n"
+            "Dana Lee  0:15\nThat suits me.\n\n"
+            "Ravi Shah  0:18\nGreat.\n\nDana Lee  0:20\nBye.\n"
+        ) == [
+            ("Ravi Shah", "Let's meet Tuesday 10:30"),
+            ("Dana Lee", "That suits me."),
+            ("Ravi Shah", "Great."),
+            ("Dana Lee", "Bye."),
+        ]
+
+    @pytest.mark.parametrize("key", ["content", "transcript", "message", "utterance"])
+    def test_json_text_under_another_name(self, key):
+        payload = {"segments": [
+            {"speaker": "Rep", "text": "Hello there."},
+            {"speaker": "Ana", key: "We're not interested."},
+        ]}
+        assert turns(json.dumps(payload))[1] == ("Ana", "We're not interested.")
+
+    def test_a_json_item_it_cannot_read_is_an_error(self):
+        payload = {"segments": [{"text": "Hello there."}, ["Ana", "Not interested."]]}
+        with pytest.raises(UnsupportedFormatError, match="segment 2"):
+            parse_transcript(json.dumps(payload))
+
+    def test_an_empty_json_segment_is_fine(self):
+        payload = {"segments": [{"text": "Hello there."}, {"text": ""}, {"start": 3}]}
+        assert len(turns(json.dumps(payload))) == 1
+
+
+class TestDeclaredTitles:
+    def test_a_role_field_may_hold_a_job_title(self):
+        transcript = parse_transcript(json.dumps({"segments": [
+            {"speaker": "Dana", "role": "Sales Rep", "text": "Hello there."},
+            {"speaker": "Ravi", "role": "Customer Admin", "text": "Hi."},
+        ]}))
+        assert [s.role for s in transcript.segments] == [
+            SpeakerRole.REP, SpeakerRole.PROSPECT,
+        ]

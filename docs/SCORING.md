@@ -71,9 +71,16 @@ stays disqualified.
 
 - **Between the prospect and another vendor.** "The other vendor said we're not a
   fit", or "we told the incumbent we're not interested in renewing".
-- **About a date.** "That doesn't fit our timeline". An opt-out that names a day,
-  such as "stop calling me every week", does count.
-- **"No, thank you" straight after agreeing a day.** It declines something extra.
+- **About a date**, or about what they use today. "That doesn't fit our timeline",
+  "our current tool doesn't fit".
+- **Supposed or denied.** "I wouldn't say we're not interested", "if you're not
+  interested, I'll hang up".
+- **"No, thank you" after agreeing a day**, when the rep asked "anything else?" or
+  had just thanked them. To "shall I send the invite?" it is a refusal.
+
+**Requests not to be contacted** ("stop calling me", "take us off your list", "remove
+my number") end the call as `not_interested` on their own, even next to a day: "stop
+calling me every week". Nothing takes them back.
 
 **Rejections that are taken back.** All of these must hold:
 
@@ -82,6 +89,7 @@ stays disqualified.
 | The same prospect agrees, after rejecting | A colleague agreeing, or anyone whose role is unknown |
 | They name a day: "Tuesday works" | "That works", "schedule a demo", "does Tuesday work?" |
 | The phrase opens its clause | "I'll see if Tuesday works" |
+| They do not call it off again | "On second thought, cancel that" |
 | Nobody opted out anywhere in the call | "Take me off your list … Tuesday works" |
 | The seller did not turn the deal down | "You're not a fit for our plan" |
 
@@ -91,10 +99,11 @@ the quote, and a warning names who said it.
 
 **Known mistakes**
 
-- *Stays disqualified:* vendors known only by name ("Datadog said we're not a
+- *Stays disqualified:* a rep asking "so you're not interested?" whatever the answer,
+  vendors known only by name ("Datadog said we're not a
   fit"), and "let's do Tuesday", "Tuesday at ten works" or "next week works".
-- *Refusal missed:* agreeing a day and then withdrawing it ("actually, Tuesday
-  doesn't work after all").
+- *Refusal missed:* wordings the list does not have, such as "we'll pass" or "I'd
+  rather you didn't ring".
 
 ## Which side each speaker is on
 

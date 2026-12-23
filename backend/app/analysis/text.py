@@ -37,6 +37,11 @@ def tokenize(text: str) -> list[str]:
     return [t.replace("'", "") for t in _WORD_RE.findall(_fold(text))]
 
 
+def tokens_of(words: list[re.Match[str]]) -> list[str]:
+    """What ``tokenize`` gives for the text these ``find_words`` came from."""
+    return [word[0].replace("'", "") for word in words]
+
+
 def find_words(text: str) -> list[re.Match[str]]:
     """The matches behind ``tokenize``, for callers that need the text between.
 
@@ -71,15 +76,6 @@ def clean_transcript_text(text: str) -> str:
     return text.strip()
 
 
-def truncate_quote(text: str, limit: int = 220) -> str:
-    """Trim a quote to a readable length on a word boundary."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    cut = text[:limit].rsplit(" ", 1)[0]
-    return f"{cut}…"
-
-
 # Tokens a phrase may step over when matching. Restricted to function words
 # that carry no independent meaning, so "send it over" still matches "send
 # over" but "send the contract over" does not collapse into it.
@@ -104,6 +100,27 @@ class PhraseMatch:
     end: int
     key: object = None
     skips: int = 0
+
+
+def quote_around(
+    text: str, words: list[re.Match[str]], match: PhraseMatch, limit: int = 220
+) -> str:
+    """The text, cut to a readable length that still contains the match.
+
+    ``words`` are its ``find_words``. A quote starts where the speaker did when
+    the match is near enough, and shortly before the match otherwise.
+    """
+    if len(text) <= limit:
+        return text
+    first, last = words[match.start].start(), words[match.end - 1].end()
+    start = 0
+    if last > limit - 20:
+        start = text.find(" ", max(0, first - limit // 3), first) + 1 or first
+    end = max(last, start + limit)
+    if end < len(text):
+        space = text.rfind(" ", last, end)
+        end = end if space == -1 else space
+    return f"{'…' if start else ''}{text[start:end]}{'…' if end < len(text) else ''}"
 
 
 class PhraseMatcher:
