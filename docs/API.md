@@ -32,7 +32,7 @@ Every error returns the same shape:
 }
 ```
 
-`request_id` is also in the `X-Request-ID` response header and in every log line
+`context` may be empty or missing. `request_id` is also in the `X-Request-ID` response header and in every log line
 for that request. Quote it in bug reports.
 
 | Code | Status | Meaning |
@@ -85,10 +85,10 @@ curl 'localhost:8000/api/v1/calls?band=hot&band=warm&min_score=60&sort_by=lead_s
     "created_at": "2026-07-29T06:30:58.160197Z",
     "status": "completed",
     "source_format": "diarized_text",
-    "lead_score": 73.9,
+    "lead_score": 74.6,
     "lead_band": "hot",
     "outcome": "meeting_booked",
-    "sentiment": 0.1772,
+    "sentiment": 0.1486,
     "duration_s": 106.8,
     "word_count": 267,
     "owner": "alice",

@@ -8,7 +8,8 @@ How the pieces fit. Why they are this way is in the
 ```
 backend/app/
 ├── domain/models.py       The contract. Every layer speaks these types.
-├── analysis/              Pure functions. No I/O, no framework, no database.
+├── analysis/              No framework, no database. Only model loading and
+│   │                      `evaluation.py` read files.
 │   ├── parsing.py         Any transcript format → Transcript
 │   ├── diarization.py     Which speaker is the rep?
 │   ├── lexicons.py        Sales vocabulary, as reviewable data
@@ -16,6 +17,7 @@ backend/app/
 │   ├── sentiment.py       Lexicon analyzer (transformer optional)
 │   ├── signals.py         Buying signals and objections, with evidence
 │   ├── outcome.py         Outcome, summary, next actions, talk metrics
+│   ├── opt_out.py         Requests not to be contacted
 │   ├── dynamics.py        Conversation dynamics from segment timings
 │   ├── scoring.py         The weighted rubric
 │   ├── engine.py          The one public entry point
@@ -116,7 +118,7 @@ so other requests are still answered.
   returned as a generic 500 with a request id.
 - **Metrics are labelled by route template**, not by path, which would create a
   time series per call.
-- **Nothing is mocked in the backend tests.** They use the real engine, database
-  and storage, and `test_contract.py` checks that the fields the dashboard reads
+- **Only S3 is stubbed in the backend tests.** They use the real engine, database
+  and local storage, and `test_contract.py` checks that the fields the dashboard reads
   exist. The benchmarks assert how time scales, so a busy machine does not fail
   them.

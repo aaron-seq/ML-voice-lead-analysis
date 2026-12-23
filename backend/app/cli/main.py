@@ -214,8 +214,8 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     print(f"\n  API key ({args.role}):\n\n    {key}\n")
     print("  Add it to your environment:\n")
     print(f'    AUTH_ENABLED=true\n    API_KEYS="{key}:{args.role}"\n')
-    print("  Store it in a secret manager. It cannot be recovered from the "
-          "server,\n  which only keeps a hash.\n")
+    print("  Store it in a secret manager. It is not shown or logged anywhere "
+          "else.\n")
     return 0
 
 

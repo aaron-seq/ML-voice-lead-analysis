@@ -2,8 +2,22 @@
 
 ## Installation
 
-**`ModuleNotFoundError: No module named 'app'`**
-Run from the `backend/` directory, or install with `pip install -e backend`.
+**`No module named 'app'` or `'pydantic_settings'`.**
+Commands run from `backend/` with the virtual environment active:
+`cd backend && source .venv/bin/activate`.
+
+**Port 8000 or 3000 is in use.**
+Move both, so that the dashboard finds the API and the API allows the dashboard. In
+two terminals:
+
+```bash
+cd backend && source .venv/bin/activate
+CORS_ORIGINS=http://localhost:3001 python -m app.cli.main serve --port 8001
+```
+
+```bash
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8001 npm run dev -- -p 3001
+```
 
 **Old instructions mention spaCy / `en_core_web_md`.**
 No longer needed. The engine is pure Python. If a stale guide tells you to
@@ -17,7 +31,8 @@ engagement is scored neutrally, so scores are less reliable. Supply speaker
 labels (`Rep: …` / `Prospect: …`) for a materially better analysis.
 
 **Everything scores low.**
-Usually undiarised input, or very short transcripts. Check
+Usually undiarised input, very short transcripts, or prospects who phrase things in
+ways the word list does not know. Check
 `analysis.metadata.warnings` and `lead_score.confidence` — low confidence means
 the score rests on thin evidence. Verify with:
 

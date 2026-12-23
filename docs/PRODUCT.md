@@ -7,8 +7,8 @@ interviewed, so treat the needs below as hypotheses unless a source is given.
 ## Position
 
 For small English-speaking sales teams that already have call transcripts,
-CallSense is a self-hosted scorer that uses no LLM, shows the quote behind every
-point, and tells you the score is not yet validated against outcomes.
+CallSense is a self-hosted scorer that uses no LLM, shows the quotes behind
+the score, and tells you the score is not yet validated against outcomes.
 
 ## Who it is for
 

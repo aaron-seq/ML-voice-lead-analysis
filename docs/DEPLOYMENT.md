@@ -42,11 +42,22 @@ docker run -p 8000:8000 \
 
 ## Without Docker
 
+> [!WARNING]
+> Authentication is off by default. On an address other machines can reach, anyone
+> can then read and delete every call. Set `ENVIRONMENT=production`, which refuses to
+> start without `API_KEYS`.
+
 ```bash
 cd backend
 pip install -r requirements.txt -r requirements-postgres.txt
+export ENVIRONMENT=production
+export API_KEYS="<generated key>:admin"     # python -m app.cli.main keygen --role admin
+export CORS_ORIGINS=https://calls.example.com
+export DATABASE_URL=postgresql+asyncpg://user:pass@db:5432/callsense
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
+
+Use PostgreSQL with more than one worker.
 
 Each worker has its own rate limit, so 4 workers allow 4× `RATE_LIMIT_PER_MINUTE`.
 On PostgreSQL, `RATE_LIMIT_BACKEND=postgres` makes them share one.
@@ -115,7 +126,7 @@ location /api/ {
 **Render / Railway / Fly** — build `pip install -r backend/requirements.txt`
 (add `requirements-postgres.txt` and `requirements-s3.txt` if you use them),
 start `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with working directory
-`backend`. Attach a persistent volume or use Postgres + S3; container
+`backend`. Set `ENVIRONMENT=production` and `API_KEYS` first, as above. Attach a persistent volume or use Postgres + S3; container
 filesystems are ephemeral.
 
 **Vercel** — suitable for the dashboard. The API needs a persistent database and

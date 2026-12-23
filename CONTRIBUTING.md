@@ -2,7 +2,7 @@
 
 ## Setup
 
-You need Python 3.11+ and Node 20.9+.
+You need Python 3.11+ and Node 20.19+.
 
 ```bash
 git clone https://github.com/aaron-seq/ML-voice-lead-analysis.git
@@ -47,8 +47,9 @@ node scripts/a11y-audit.mjs
 
 This is the most useful contribution. CallSense misses phrases it has never seen.
 
-1. Confirm the miss with `python -m app.cli.main analyse your-call.txt`. A
-   component sits at `0.0` although the prospect said something that should count.
+1. Confirm the miss, from `backend/` with the virtual environment active
+   (`source .venv/bin/activate`): run `python -m app.cli.main analyse your-call.txt`.
+   A component sits at `0.0` although the prospect said something that should count.
 2. Add the phrase to `backend/app/analysis/lexicons.py`:
 
    ```python
@@ -60,12 +61,19 @@ This is the most useful contribution. CallSense misses phrases it has never seen
 
    | Weight | Meaning |
    |---|---|
-   | 0.90–0.95 | Near-certain ("budget is approved", "I can approve") |
-   | 0.70–0.85 | Strong ("we need", "next steps") |
+   | 0.90–0.95 | Near-certain ("budget is approved", "next steps") |
+   | 0.70–0.85 | Strong ("we need", "send me") |
    | 0.50–0.65 | Suggestive ("pricing", "timeline") |
    | 0.35–0.50 | Weak, context only |
 
-3. Add a test to `tests/unit/test_analysis.py` and run `pytest`.
+3. Add a test to `tests/unit/test_analysis.py` and run `pytest`:
+
+   ```python
+   def test_money_set_aside_is_budget(engine):
+       analysis = analyse(engine, "Prospect: Your new phrase for this.")
+       assert SignalType.BUDGET in {s.type for s in analysis.signals}
+   ```
+
    `TestLexiconHygiene` fails if the phrase is already under another signal type.
 
 If the change moves a score, see below.
@@ -99,7 +107,7 @@ shapes.
 - **Do not mock the service layer.** Tests use the real engine, database and
   storage. An earlier suite mocked everything and passed while the product was
   broken.
-- **The engine does no I/O.** Code in `app/analysis/` depends only on its inputs.
+- **Scoring does no I/O.** The same transcript always gets the same score.
 - **Every finding carries evidence**: the quote that produced it.
 - **Every setting does something.** Add the code that reads it in the same change.
 - **A field the dashboard reads** goes in `UI_CONTRACT` in

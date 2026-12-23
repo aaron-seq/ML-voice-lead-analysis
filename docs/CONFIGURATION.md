@@ -1,7 +1,9 @@
 # Configuration
 
-All settings come from the environment, or from a `.env` file in the working
-directory or its parent: the repository root when you run from `backend/`.
+The API and the command line read their settings from the environment, or from a
+`.env` file in the working directory or its parent: the repository root when you run
+from `backend/`. The parent's file wins where both set a value. The dashboard has
+[its own two](#frontend).
 Defaults are chosen so a fresh clone runs with **no configuration at all**.
 
 Settings are validated at startup. A misconfigured production deployment fails
@@ -55,7 +57,7 @@ so keys cannot be logged or persisted by accident.
 | `AUTH_ENABLED` | `false` | Forced true in staging/production |
 | `API_KEYS` | — | Comma-separated `key:role` pairs |
 | `RATE_LIMIT_BACKEND` | `memory` | `memory` limits per process, `postgres` across all workers |
-| `RATE_LIMIT_PER_MINUTE` | `120` | Per principal. `0` disables |
+| `RATE_LIMIT_PER_MINUTE` | `120` | Per API key, so it needs authentication on. `0` disables |
 | `CORS_ORIGINS` | `http://localhost:3000,...` | `*` rejected in production |
 | `CORS_ORIGIN_REGEX` | — | For dynamic origins such as preview deployments |
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MB) | |
@@ -86,8 +88,9 @@ and uses the lexicon analyzer.
 
 ## Frontend
 
-`NEXT_PUBLIC_*` values are compiled into the client bundle and are visible to
-anyone using the dashboard.
+Set these in `frontend/.env.local` or in the environment of the build. The root
+`.env` reaches the dashboard only through Docker Compose. They are compiled into the
+client bundle and are visible to anyone using the dashboard.
 
 | Variable | Default |
 |---|---|

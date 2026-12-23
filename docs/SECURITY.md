@@ -6,7 +6,7 @@
 |---|---|
 | Authentication | Static API keys, hashed in memory and compared in constant time |
 | Authorisation | Three ordered roles: viewer < analyst < admin |
-| Rate limiting | 120 requests a minute per key, over a rolling window |
+| Rate limiting | 120 requests a minute per key, over a rolling window, when authentication is on |
 | Input | Request bodies are bounded before parsing; every field is validated |
 | SQL injection | Parameterised queries; sorting is restricted to a list of columns |
 | Path traversal | Blob keys are made on the server from the call id and checked against the storage root |

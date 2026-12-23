@@ -1,5 +1,5 @@
 # Shortcuts for the commands documented in README.md and CONTRIBUTING.md.
-# Run `make` to list them. Needs Python 3.11+ and, for the dashboard, Node 20.9+.
+# Run `make` to list them. Needs Python 3.11+ and, for the dashboard, Node 20.19+.
 
 PYTHON ?= python3
 VENV   := backend/.venv

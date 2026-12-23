@@ -2,7 +2,7 @@
 
 # CallSense
 
-**Find out which sales calls to chase, with the quote behind every point.**
+**Find out which sales calls to chase, with the quotes that show why.**
 
 [![CI](https://github.com/aaron-seq/ML-voice-lead-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/aaron-seq/ML-voice-lead-analysis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -26,7 +26,7 @@ score against real outcomes yet.
 
 ## Quick start
 
-You need Python 3.11+, and Node 20.9+ for the dashboard. No account, database
+You need Python 3.11+, and Node 20.19+ for the dashboard. No account, database
 server, model download or GPU.
 
 **1. Install**
@@ -80,8 +80,8 @@ If something fails, see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 | | |
 |---|---|
-| **Lead score** | 0–100, with the points and the quote for each part |
-| **Objections** | Seven types, marked answered or unanswered, each with suggested wording |
+| **Lead score** | 0–100, with the points for each part and the quotes that earned them |
+| **Objections** | Seven types, marked answered or unanswered, with advice on how to respond |
 | **Buying signals** | Budget, authority, need, timeline and more, by who said it |
 | **Outcome and next actions** | Meeting booked, follow-up, rejected; what to do, by when, and why |
 | **Conversation dynamics** | Talk time, interruptions, response delay and dead air, from timed transcripts |
@@ -92,12 +92,13 @@ works out the format from the content.
 
 ```bash
 # From the command line. `pip install ./backend` adds this as `callsense`
+cd backend && source .venv/bin/activate
 python -m app.cli.main analyse call.vtt --json
 
 # Over HTTP, storing nothing
 curl -X POST localhost:8000/api/v1/calls/analyse \
      -H 'Content-Type: application/json' \
-     -d '{"transcript": "Rep: Hi...\nProspect: We have budget for this."}'
+     -d '{"transcript": "Rep: Shall we look at it on Tuesday?\nProspect: Tuesday works. We have budget, and we need this by March."}'
 ```
 
 ## Limitations
@@ -109,11 +110,14 @@ curl -X POST localhost:8000/api/v1/calls/analyse \
 > shows how well the score separates leads that converted
 > ([#42](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/42)).
 
-- **Transcripts only, no audio.** Use Whisper, AWS Transcribe or your dialer's
-  export. Plain text has no timings, so it gets no conversation dynamics.
+- **Transcripts only, no audio.** Use your dialer's export, AWS Transcribe or
+  Whisper. Plain text has no timings, so it gets no conversation dynamics.
+- **It needs to know who is speaking.** Whisper on its own does not say, which lowers
+  scores and leaves out the dynamics. Add speaker labels with a tool such as
+  [WhisperX](https://github.com/m-bain/whisperX).
 - **English only.** Other languages parse, but their scores mean nothing.
-- **It misses phrases it does not know.** It matches a word list, which you can
-  read and extend.
+- **It misses phrases it does not know**, so a good call can score low. It matches a
+  word list, which you can read and extend.
 - **Working out who the seller is can fail**, most often with three or more
   speakers. Label the speakers if you can.
 - **The long-monologue penalty may be wrong for cold calls**
