@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event
 
+from app.analysis.engine import AnalysisEngine
 from app.db import session as session_module
 from tests.conftest import QUALIFIED_CALL
 from tests.integration.test_api import API, create_call
@@ -162,3 +163,41 @@ class TestNothingIsLeftBehind:
         assert call["status"] == "failed"
         assert call["lead_score"] is None
         assert stored(blobs) == {call["id"]}
+
+
+class TestFailureMessages:
+    """`error` is stored and shown to every viewer. SECURITY.md promises that
+    internal exception messages never reach a client."""
+
+    def test_a_rejected_transcript_says_why(self, client):
+        client.post(f"{API}/calls", json={"title": "t", "transcript": "[inaudible]"})
+        [call] = client.get(f"{API}/calls").json()["items"]
+        assert call["error"] == "Transcript contains no usable text after cleaning"
+
+    def test_an_internal_error_is_logged_but_not_repeated(self, client, blobs, caplog):
+        caplog.set_level("ERROR")
+        (blobs / "parsed").write_text("a file where a directory should be")
+        response = client.post(
+            f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+        )
+        assert str(blobs) not in response.text
+        [call] = client.get(f"{API}/calls").json()["items"]
+        assert "internal error" in call["error"]
+        assert str(blobs) not in call["error"]
+        # The operator still gets the cause, tied to the call.
+        [record] = [r for r in caplog.records if getattr(r, "call_id", "") == call["id"]]
+        assert str(blobs) in str(record.exc_info[1])
+
+    def test_reanalyse_does_not_repeat_it_either(self, client):
+        class BrokenAnalyzer:
+            name = "broken"
+
+            def score_text(self, text: str) -> float:
+                raise RuntimeError("cannot load /srv/models/private.bin")
+
+        call = create_call(client)
+        client.app.state.engine = AnalysisEngine(BrokenAnalyzer())
+        assert client.post(f"{API}/calls/{call['id']}/reanalyse").status_code == 500
+        after = client.get(f"{API}/calls/{call['id']}").json()
+        assert after["status"] == "failed"
+        assert "/srv/models" not in after["error"]

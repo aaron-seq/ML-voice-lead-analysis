@@ -207,14 +207,21 @@ class IngestionService:
         await self._delete_blobs(call_id)
 
     async def _record_failure(self, call_id: str, exc: Exception) -> None:
-        """Mark a call as failed, and commit: re-raising rolls the session back."""
-        if isinstance(exc, CallSenseError):
+        """Mark a call as failed, and commit: re-raising rolls the session back.
+
+        The message is stored and shown to every viewer, so only errors that
+        were worded for the caller are repeated; the rest go to the log.
+        """
+        if isinstance(exc, CallSenseError) and exc.status_code < 500:
             message = exc.message
             logger.warning(
                 "Analysis failed", extra={"call_id": call_id, "reason": exc.code}
             )
         else:
-            message = f"Unexpected analysis error: {exc}"
+            message = (
+                "Analysis failed because of an internal error. The transcript is "
+                "kept, so the call can be re-analysed."
+            )
             logger.error(
                 "Unexpected analysis failure", exc_info=exc, extra={"call_id": call_id}
             )
