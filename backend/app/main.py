@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.exceptions import ExceptionMiddleware
 
 from app.analysis.engine import AnalysisEngine
 from app.api.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
@@ -118,8 +119,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _register_middleware(app: FastAPI, settings: Settings) -> None:
-    # Order matters: Starlette applies these outermost-first, so the request
-    # context is established before anything else can log.
+    # Order matters: the last one added is the outermost, so the request context
+    # is established before anything else can log.
+    #
+    # Starlette runs the handler for ``Exception`` outside every middleware, so
+    # its 500 would skip the metrics, the access log and the headers below.
+    # Running the same handlers in here as well turns it into a normal response.
+    app.add_middleware(ExceptionMiddleware, handlers=app.exception_handlers)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
