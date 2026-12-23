@@ -11,7 +11,15 @@ import { ErrorNotice } from './ui/ErrorNotice';
 
 const ACCEPTED = '.txt,.json,.vtt,.srt,.md';
 
-export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }) {
+export function UploadPanel({
+  onUploaded,
+  onFinished,
+}: {
+  /** Called with the new call, unless the user has left this view by then. */
+  onUploaded: (id: string) => void;
+  /** Called after every attempt: a transcript that fails is stored as well. */
+  onFinished: () => void;
+}) {
   const [mode, setMode] = useState<'file' | 'paste'>('file');
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -19,29 +27,46 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
 
   async function submit(fn: () => Promise<{ id: string }>) {
     setBusy(true);
     setError(null);
     try {
       const call = await fn();
-      setTitle('');
-      setText('');
-      onUploaded(call.id);
+      // Null once this view is closed. Then leave the user where they are.
+      if (panelRef.current) onUploaded(call.id);
     } catch (err) {
       setError(err as ApiError);
     } finally {
       setBusy(false);
+      onFinished();
     }
   }
 
   const handleFiles = (files: FileList | null) => {
-    const file = files?.[0];
-    if (file) void submit(() => api.uploadCall(file, title || undefined));
+    // A drop is not stopped by the disabled button, so check here too.
+    if (busy || !files?.length) return;
+    if (files.length > 1) {
+      setError(
+        new ApiError(
+          'Add one transcript at a time. To load a whole folder, use ' +
+            '`python -m app.cli.main import <folder>`.',
+          400,
+        ),
+      );
+      return;
+    }
+    const file = files[0];
+    void submit(() => api.uploadCall(file, title || undefined));
   };
 
   return (
-    <section className="panel upload-panel" aria-labelledby="upload-heading">
+    <section
+      ref={panelRef}
+      className="panel upload-panel"
+      aria-labelledby="upload-heading"
+    >
       <header className="panel-header">
         <h2 id="upload-heading">Add a call</h2>
         <p className="panel-sub">
@@ -50,11 +75,10 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
         </p>
       </header>
 
-      <div className="mode-switch" role="tablist" aria-label="Upload method">
+      <div className="mode-switch" role="group" aria-label="Upload method">
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'file'}
+          aria-pressed={mode === 'file'}
           className={classNames('chip', mode === 'file' && 'chip-active')}
           onClick={() => setMode('file')}
         >
@@ -62,8 +86,7 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'paste'}
+          aria-pressed={mode === 'paste'}
           className={classNames('chip', mode === 'paste' && 'chip-active')}
           onClick={() => setMode('paste')}
         >
@@ -109,7 +132,11 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
             type="file"
             accept={ACCEPTED}
             hidden
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              // Otherwise choosing the same file again after fixing it does nothing.
+              e.target.value = '';
+            }}
           />
           <p className="muted small">Accepts {ACCEPTED}</p>
         </div>

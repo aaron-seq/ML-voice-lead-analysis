@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/aaron-seq/ML-voice-lead-analysis/blob/main/docs/SECURITY.md#reporting-a-vulnerability
+    about: Please do not open a public issue for a vulnerability.
+  - name: Something is not working and you want a quick answer
+    url: https://github.com/aaron-seq/ML-voice-lead-analysis/blob/main/docs/TROUBLESHOOTING.md
+    about: Common setup and analysis problems, with fixes.

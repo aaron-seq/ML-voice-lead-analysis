@@ -10,23 +10,27 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import datetime
 from typing import Annotated
 
+from anyio import to_thread
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import (
     AuditRepoDep,
     CallRepoDep,
+    KeyFirstRoute,
     RequireAdmin,
     RequireAnalyst,
     RequireViewer,
 )
+from app.api.schemas import DbText
 from app.db.repository import EXPORT_MAX_ROWS, CallFilter
-from app.domain.models import LeadBand, PipelineAnalytics, utcnow
+from app.domain.models import Call, LeadBand, PipelineAnalytics, utcnow
 
-router = APIRouter(tags=["Analytics"])
+router = APIRouter(tags=["Analytics"], route_class=KeyFirstRoute)
 
 CSV_COLUMNS = [
     "call_id", "title", "created_at", "owner", "status",
@@ -34,8 +38,70 @@ CSV_COLUMNS = [
     "sentiment", "sentiment_trend", "duration_s", "word_count",
     "rep_talk_ratio", "prospect_talk_ratio",
     "signals", "objections", "unaddressed_objections", "risks",
-    "top_action", "headline",
+    "top_action", "headline", "superseded_rejection",
 ]
+
+# What makes a cell a formula, at the start of the text or where a spreadsheet
+# may start another cell: many split at semicolons, not commas. Quotes in between
+# are dropped when the file is read.
+_FORMULA_START = re.compile(r'(^|[;\t\r\n])(?="*[=+\-@\t\r\n])')
+
+
+def _text(value: str) -> str:
+    """A cell a spreadsheet will show as text instead of running as a formula.
+
+    Titles, owners and quotes are whatever the caller or the prospect said.
+    Numbers must not come through here: a leading minus is legitimate there.
+    """
+    return _FORMULA_START.sub(r"\1'", value)
+
+
+def _to_csv(calls: list[Call]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=CSV_COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+
+    for call in calls:
+        row = {
+            "call_id": call.id,
+            "title": _text(call.title),
+            "created_at": call.created_at.isoformat(),
+            "owner": _text(call.owner or ""),
+            "status": call.status.value,
+            "lead_score": call.lead_score if call.lead_score is not None else "",
+            "lead_band": call.lead_band.value if call.lead_band else "",
+            "outcome": call.outcome or "",
+            "sentiment": call.sentiment if call.sentiment is not None else "",
+            "duration_s": call.duration_s if call.duration_s is not None else "",
+            "word_count": call.word_count,
+        }
+        analysis = call.analysis
+        if analysis:
+            superseded = analysis.outcome.superseded_rejection
+            unaddressed = [o for o in analysis.objections if not o.addressed]
+            talk = analysis.talk_metrics
+            row.update({
+                "confidence": analysis.lead_score.confidence,
+                "outcome_confidence": analysis.outcome.confidence,
+                "sentiment_trend": analysis.sentiment.trend,
+                "rep_talk_ratio": "" if talk.roles_uncertain else talk.rep_talk_ratio,
+                "prospect_talk_ratio": (
+                    "" if talk.roles_uncertain else talk.prospect_talk_ratio
+                ),
+                "signals": "|".join(s.type.value for s in analysis.signals),
+                "objections": "|".join(o.category.value for o in analysis.objections),
+                "unaddressed_objections": "|".join(
+                    o.category.value for o in unaddressed
+                ),
+                "risks": "|".join(r.value for r in analysis.lead_score.risks),
+                "top_action": _text(
+                    analysis.next_actions[0].action if analysis.next_actions else ""
+                ),
+                "headline": _text(analysis.summary.headline),
+                "superseded_rejection": _text(superseded.quote if superseded else ""),
+            })
+        writer.writerow(row)
+    return buffer.getvalue()
 
 
 @router.get(
@@ -67,7 +133,7 @@ async def export_csv(
     repo: CallRepoDep,
     audit: AuditRepoDep,
     band: Annotated[list[LeadBand] | None, Query()] = None,
-    owner: Annotated[str | None, Query(max_length=128)] = None,
+    owner: Annotated[DbText | None, Query(max_length=128)] = None,
     min_score: Annotated[float | None, Query(ge=0, le=100)] = None,
     created_after: Annotated[datetime | None, Query()] = None,
 ) -> StreamingResponse:
@@ -93,53 +159,16 @@ async def export_csv(
             "rows": len(calls),
             "truncated": truncated,
             "filtered_by_band": [b.value for b in band or []],
+            "owner": owner,
+            "min_score": min_score,
+            "created_after": created_after.isoformat() if created_after else None,
         },
     )
 
-    buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=CSV_COLUMNS, extrasaction="ignore")
-    writer.writeheader()
-
-    for call in calls:
-        row = {
-            "call_id": call.id,
-            "title": call.title,
-            "created_at": call.created_at.isoformat(),
-            "owner": call.owner or "",
-            "status": call.status.value,
-            "lead_score": call.lead_score if call.lead_score is not None else "",
-            "lead_band": call.lead_band.value if call.lead_band else "",
-            "outcome": call.outcome or "",
-            "sentiment": call.sentiment if call.sentiment is not None else "",
-            "duration_s": call.duration_s if call.duration_s is not None else "",
-            "word_count": call.word_count,
-        }
-        analysis = call.analysis
-        if analysis:
-            unaddressed = [o for o in analysis.objections if not o.addressed]
-            row.update({
-                "confidence": analysis.lead_score.confidence,
-                "outcome_confidence": analysis.outcome.confidence,
-                "sentiment_trend": analysis.sentiment.trend,
-                "rep_talk_ratio": analysis.talk_metrics.rep_talk_ratio,
-                "prospect_talk_ratio": analysis.talk_metrics.prospect_talk_ratio,
-                "signals": "|".join(s.type.value for s in analysis.signals),
-                "objections": "|".join(o.category.value for o in analysis.objections),
-                "unaddressed_objections": "|".join(
-                    o.category.value for o in unaddressed
-                ),
-                "risks": "|".join(r.value for r in analysis.lead_score.risks),
-                "top_action": (
-                    analysis.next_actions[0].action if analysis.next_actions else ""
-                ),
-                "headline": analysis.summary.headline,
-            })
-        writer.writerow(row)
-
-    buffer.seek(0)
+    text = await to_thread.run_sync(_to_csv, calls)  # Seconds, for thousands of calls.
     stamp = utcnow().strftime("%Y%m%d-%H%M%S")
     return StreamingResponse(
-        iter([buffer.getvalue()]),
+        iter([text]),
         media_type="text/csv",
         headers={
             "Content-Disposition": f'attachment; filename="callsense-{stamp}.csv"',

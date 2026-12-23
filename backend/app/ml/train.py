@@ -232,10 +232,3 @@ def load_model(model_dir: Path | None = None):
     if not path.exists():
         return None
     return joblib.load(path)
-
-
-def load_metrics(model_dir: Path | None = None) -> dict | None:
-    path = (model_dir or MODEL_DIR) / f"{MODEL_VERSION}.metrics.json"
-    if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))

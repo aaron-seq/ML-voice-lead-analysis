@@ -32,8 +32,8 @@ Every error returns the same shape:
 }
 ```
 
-`request_id` also appears in the `X-Request-ID` response header and in every
-server log line for that request — quote it in bug reports.
+`context` may be empty or missing. `request_id` is also in the `X-Request-ID` response header and in every log line
+for that request. Quote it in bug reports.
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -44,7 +44,10 @@ server log line for that request — quote it in bug reports.
 | `unauthenticated` | 401 | Missing or invalid API key |
 | `forbidden` | 403 | Role too low; `context` names the required role |
 | `not_found` | 404 | No such call |
+| `payload_too_large` | 413 | Transcript over `MAX_UPLOAD_BYTES`, or request body over that plus 1 MB |
 | `rate_limited` | 429 | Budget exceeded; honour `Retry-After` |
+| `http_404`, `http_405` | 404, 405 | No such path, or not with that method |
+| `internal_error` | 500 | Unexpected failure. The log has the detail, under `request_id` |
 | `storage_error` | 502 | Blob storage unreachable |
 
 ---
@@ -64,7 +67,7 @@ detail endpoint for that.
 | `sort_desc` | bool | Default true |
 | `search` | string | Case-insensitive substring of the title |
 | `band` | repeatable | `hot`, `warm`, `cold`, `disqualified` |
-| `status` | repeatable | `pending`, `running`, `completed`, `failed` |
+| `status` | repeatable | `pending`, `completed`, `failed` |
 | `outcome` | repeatable | See outcome labels below |
 | `owner` | string | Exact match |
 | `min_score`, `max_score` | 0–100 | |
@@ -82,10 +85,10 @@ curl 'localhost:8000/api/v1/calls?band=hot&band=warm&min_score=60&sort_by=lead_s
     "created_at": "2026-07-29T06:30:58.160197Z",
     "status": "completed",
     "source_format": "diarized_text",
-    "lead_score": 73.9,
+    "lead_score": 74.6,
     "lead_band": "hot",
     "outcome": "meeting_booked",
-    "sentiment": 0.1772,
+    "sentiment": 0.1486,
     "duration_s": 106.8,
     "word_count": 267,
     "owner": "alice",
@@ -107,11 +110,32 @@ Ingest a transcript supplied inline. Returns **201** with the full analysis.
 { "title": "Acme — discovery", "transcript": "Rep: Hi...", "owner": "alice", "tags": ["q3"] }
 ```
 
+#### Transcript formats
+
+The format is detected from the content, not the file name.
+
+| Format | Notes |
+|---|---|
+| Plain text | `Name: text`, or `Name 0:12` with the text on the lines below. A line that opens no turn continues the one above, so files wrapped at a fixed width are fine. Without speakers, the text is split into sentences. |
+| WebVTT, SRT | Speakers from `<v Name>` or a leading `Name:`. Whisper's console output (`[00:00.000 --> 00:02.500] text`) works too. |
+| AWS Transcribe JSON | With or without speaker labels |
+| Whisper JSON, `{"segments": [...]}`, `{"turns": [...]}`, `{"messages": [...]}`, or a bare array | Items carry `text` or `content`, and optionally `speaker`, `role`, `start` and `end` in seconds |
+| `{"utterances": [...]}` | As above. Whole-number timings that only make sense as milliseconds (AssemblyAI) are converted. |
+
+- UTF-8, UTF-16 with a byte-order mark, and Windows-1252 are recognised.
+- `role` may be `rep`, `agent`, `assistant`, `sales` or `seller` on one side and
+  `prospect`, `customer`, `client`, `user`, `buyer` or `lead` on the other.
+  A declared role is used as it is. For anything else, or no `role` at all, the
+  speaker's side is inferred.
+- A timing that is negative, not finite, or ends before it starts is treated as
+  missing.
+- Binary files, malformed JSON and unrecognised JSON shapes return
+  `unsupported_format`.
+
 ### `POST /api/v1/calls/upload`  *(analyst)*
 
 Multipart upload. Fields: `file` (required), `title`, `owner`, `tags`
-(comma-separated). Title is derived from the filename when omitted. The body is
-read with an enforced size cap rather than trusting `Content-Length`.
+(comma-separated). Title is derived from the filename when omitted.
 
 ```bash
 curl -X POST localhost:8000/api/v1/calls/upload \
@@ -120,8 +144,7 @@ curl -X POST localhost:8000/api/v1/calls/upload \
 
 ### `POST /api/v1/calls/analyse`  *(analyst)*
 
-Analyse without persisting anything. Nothing touches the database or blob
-storage — suitable for callers who may not store customer conversations here.
+Analyse without storing anything in the database or blob storage.
 
 ```json
 { "transcript": "Rep: Hi...\nProspect: We have budget." }
@@ -137,9 +160,9 @@ role-attributed turns.
 #### `analysis.dynamics`
 
 Conversation dynamics derived from segment timings. **Always present**, so a
-client branches on `available` rather than on the key existing. Every numeric
-field is `null` when `available` is `false` — nothing is estimated from word
-counts.
+client branches on `available` rather than on the key existing. When it is
+`false`, the counts and `overtalk_seconds` are `0` and the other measurements are
+`null`. Nothing is estimated from word counts.
 
 ```json
 {
@@ -154,6 +177,8 @@ counts.
   "turn_count": 16,
   "interruptions_by_rep": 1,
   "interruptions_by_prospect": 0,
+  "backchannels_by_rep": 0,
+  "backchannels_by_prospect": 0,
   "overtalk_seconds": 5.7,
   "rep_speech_rate_wpm": 123.5,
   "prospect_speech_rate_wpm": 119.6,
@@ -176,8 +201,11 @@ For an untimed transcript the block reports why:
 ```
 
 `interruptions_by_rep: 0` is a measurement, not missing data — render against
-`available`, never truthiness. Meanings and the scoring position of each field
-are in [SCORING.md](SCORING.md#conversation-dynamics).
+`available`, never truthiness. In an available block, a `null` talk ratio or
+interruption count means it is
+[uncertain who is on which side](SCORING.md#which-side-each-speaker-is-on).
+Meanings and the scoring position of each field are in
+[SCORING.md](SCORING.md#conversation-dynamics).
 
 ### `PATCH /api/v1/calls/{call_id}`  *(analyst)*
 
@@ -185,13 +213,14 @@ Update `title`, `owner` or `tags`. Does not re-run analysis.
 
 ### `POST /api/v1/calls/{call_id}/reanalyse`  *(analyst)*
 
-Re-run the current engine over the stored transcript. Used after a scoring
-change to bring old calls up to date. Runs synchronously — analysis is
-single-digit milliseconds.
+Re-run the current engine over the stored transcript, for example
+[after a scoring change](OPERATIONS.md#common-tasks). Returns the updated call.
 
 ### `DELETE /api/v1/calls/{call_id}`  *(admin)*
 
-Permanently deletes the call and its stored blobs. **204**. Audited.
+Permanently deletes the call and its stored transcript. Audited. **204** means both
+are gone. **502** means the storage refused: the call is still there, so delete it
+again.
 
 ---
 
@@ -222,18 +251,17 @@ should move to a normalised signals table — see [ROADMAP.md](ROADMAP.md).
 ### `GET /api/v1/export/calls.csv`  *(analyst)*
 
 One row per call, flattened for a spreadsheet or CRM import. Accepts `band`,
-`owner`, `min_score`, `created_after`. Audited.
+`owner`, `min_score`, `created_after`. Audited. Text a spreadsheet would run as
+a formula gets a `'` in front, also after a semicolon, tab or line break inside a cell.
 
 Capped at 10,000 rows, newest first, because every row carries its full
-analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`
-— narrow the filters and export again rather than assuming you have everything.
+analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`:
+narrow the filters and export again.
 
 ### `GET /api/v1/audit`  *(admin)*
 
-Recent audit events: ingest, re-analyse, delete, export. `limit` 1–500.
-
-Admin-only: the log names the principal behind every upload, export and
-deletion, so it is not readable by the analysts it records.
+Recent audit events: ingest and re-analyse (failed ones included), edit, delete and
+export. `limit` 1–500.
 
 ---
 
@@ -242,11 +270,12 @@ deletion, so it is not readable by the analysts it records.
 | Endpoint | Purpose |
 |---|---|
 | `GET /health/live` | Liveness. Touches no dependencies. Use for restart probes. |
-| `GET /health/ready` | Readiness. Checks database and storage; **503** when unhealthy. Use for load-balancer probes. |
+| `GET /health/ready`, `GET /health` | Readiness. Checks database and storage; **503** when one fails or does not answer within a few seconds, with the reason in the log. Use for load-balancer probes. |
+| `GET /metrics` | [Prometheus metrics](OPERATIONS.md#logs-and-metrics). 404 when `METRICS_ENABLED=false`. |
 | `GET /` | Service metadata |
 
-Conflating these causes bad deploys: an orchestrator should not restart a pod
-because S3 had a blip.
+None of these need a key. Do not probe liveness with readiness: an S3 blip should
+not restart a pod.
 
 ---
 

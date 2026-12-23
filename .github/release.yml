@@ -1,0 +1,15 @@
+# Groups for GitHub's generated release notes (used by workflows/release.yml).
+changelog:
+  exclude:
+    authors: [dependabot]
+  categories:
+    - title: Security
+      labels: [security]
+    - title: Fixes
+      labels: [bug]
+    - title: Features
+      labels: [enhancement]
+    - title: Documentation
+      labels: [documentation]
+    - title: Other changes
+      labels: ['*']

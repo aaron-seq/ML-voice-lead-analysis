@@ -27,14 +27,12 @@
 
   --accent: #2a78d6;
   --accent-strong: #1c5cab;
-  /* Link ink is its own role: 5.39:1 on the light page plane, where the
+  /* Link ink is its own role: 6.29:1 on the light page plane, where the
      #2a78d6 mark colour manages only 4.19:1. */
   --link: #1c5cab;
 
   /* Status roles — fixed, never reused as series colours. */
-  --status-good: #0ca30c;
   --status-warning: #fab219;
-  --status-serious: #ec835a;
   --status-critical: #d03b3b;
   /* Status colours are fixed for *marks*. Text needs a compliant step:
      #d03b3b is 3.62:1 on the dark surface. */
@@ -42,7 +40,10 @@
   --chip-active-bg: #1c5cab;
   --chip-active-fg: #ffffff;
 
-  /* Lead bands: one hue stepped by rank (validated ordinal ramp). */
+  /* Lead bands are an ordinal tier: one hue stepped by rank (validated ordinal
+     ramp), always beside a label, so colour never carries the meaning alone. The
+     dark steps run the other way: on a dark surface the brighter step stands out
+     most. */
   --band-hot: #1c5cab;
   --band-warm: #2a78d6;
   --band-cold: #5598e7;
@@ -124,10 +125,6 @@ h3 {
 button {
   font: inherit;
   cursor: pointer;
-}
-
-a {
-  color: var(--link);
 }
 
 code {
@@ -244,14 +241,40 @@ code {
   align-items: start;
 }
 
+/* page.tsx uses the same breakpoint to bring an opened call into view. */
 @media (max-width: 900px) {
   .split {
     grid-template-columns: 1fr;
   }
+
+  .split-detail {
+    scroll-margin-top: 12px;
+  }
+
+  /* Tall enough to scroll to the top of the screen before the call is there. */
+  .split-detail .spinner-wrap {
+    min-height: 100vh;
+    align-items: flex-start;
+  }
 }
 
+.split-list,
 .split-detail {
   min-width: 0;
+}
+
+/* Titles, names, links and quotes come from the user and can be one long word.
+   Not on whole tables: their columns would shrink to a letter. */
+.row,
+.notice,
+.quote,
+.objection,
+.headline,
+.detail h1,
+.detail-meta,
+.action-head,
+.turn {
+  overflow-wrap: anywhere;
 }
 
 /* -- Panels ------------------------------------------------------------ */
@@ -344,6 +367,12 @@ code {
   gap: 2px;
 }
 
+/* The delay keeps a fast answer from flickering. */
+.rows[aria-busy='true'] {
+  opacity: 0.5;
+  transition: opacity 0.1s 0.15s;
+}
+
 .row {
   width: 100%;
   text-align: left;
@@ -392,6 +421,7 @@ code {
 .pager button,
 .detail-actions button,
 .dropzone button,
+.notice button,
 button.primary {
   border: 1px solid var(--border);
   background: var(--surface-2);
@@ -401,15 +431,16 @@ button.primary {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  /* Darker than --accent, on which white text is 4.4:1 in light mode. */
+  background: #1c5cab;
+  border-color: #1c5cab;
   color: #fff;
   font-weight: 600;
 }
 
 button.danger:hover {
   border-color: var(--status-critical);
-  color: var(--status-critical);
+  color: var(--status-critical-text);
 }
 
 button:disabled {
@@ -431,21 +462,21 @@ button:disabled {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--band-cold);
+  background: var(--band-color);
   flex-shrink: 0;
 }
 
-.band-hot .band-dot {
-  background: var(--band-hot);
+.band-hot {
+  --band-color: var(--band-hot);
 }
-.band-warm .band-dot {
-  background: var(--band-warm);
+.band-warm {
+  --band-color: var(--band-warm);
 }
-.band-cold .band-dot {
-  background: var(--band-cold);
+.band-cold {
+  --band-color: var(--band-cold);
 }
-.band-disqualified .band-dot {
-  background: var(--band-disqualified);
+.band-disqualified {
+  --band-color: var(--band-disqualified);
 }
 
 .band-score {
@@ -499,9 +530,13 @@ button:disabled {
   margin-bottom: 12px;
 }
 
-.detail-header h1 {
+.detail h1 {
   font-size: 20px;
   font-weight: 650;
+}
+
+.detail > h1 {
+  margin-bottom: 12px;
 }
 
 .detail-meta {
@@ -543,6 +578,11 @@ button:disabled {
 
 .notice p {
   margin: 4px 0 0;
+}
+
+.notice > button,
+.notice .detail-actions {
+  margin-top: 8px;
 }
 
 .notice ul {
@@ -869,7 +909,7 @@ button:disabled {
   display: block;
   height: 100%;
   border-radius: 0 4px 4px 0;
-  background: var(--band-color, var(--accent));
+  background: var(--band-color);
 }
 
 .band-bar-value {

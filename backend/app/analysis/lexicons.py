@@ -68,7 +68,8 @@ DOWNTONERS: dict[str, float] = {
 NEGATORS: frozenset[str] = frozenset({
     "not", "no", "never", "none", "nobody", "nothing", "neither", "nor",
     "cannot", "cant", "wont", "wouldnt", "shouldnt", "isnt", "arent",
-    "wasnt", "werent", "dont", "doesnt", "didnt", "hardly", "barely",
+    "wasnt", "werent", "dont", "doesnt", "didnt", "havent", "hasnt",
+    "hadnt", "hardly", "barely",
     "scarcely", "without", "lack", "lacks", "lacking",
 })
 
@@ -299,12 +300,14 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
         ("documentation", 0.6), ("case study", 0.6),
     ],
     "not_interested": [
-        ("not interested", 0.95), ("no thank you", 0.85),
-        ("please remove me", 0.95), ("stop calling", 0.95),
-        ("take me off", 0.9), ("don't call", 0.9),
+        # Requests not to be contacted are in `opt_out.py`.
+        ("not interested", 0.95), ("aren't interested", 0.95),
+        ("no longer interested", 0.95),
+        ("no thank you", 0.85), ("no thanks", 0.85),
     ],
     "not_a_fit": [
-        ("not a fit", 0.9), ("doesn't fit", 0.85),
+        ("not a fit", 0.9), ("not a good fit", 0.9), ("not the right fit", 0.9),
+        ("isn't a fit", 0.9), ("isn't a good fit", 0.9), ("doesn't fit", 0.85),
         ("not what we're looking for", 0.9), ("too small for us", 0.85),
         ("too big for us", 0.85), ("wrong department", 0.8),
     ],
@@ -314,6 +317,66 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
         ("i just answer the phone", 0.9), ("i'll pass on the message", 0.85),
     ],
 }
+
+# The only phrases that can take a rejection back: they name a day. The rest of
+# "meeting_booked" does not say that *this* prospect agreed to meet *us*: "see
+# you on", "schedule a demo" (with whom?), "put it in the calendar" (don't).
+# "Does tuesday work" is left out as well, being a question, not an agreement.
+SLOT_AGREEMENT_PHRASES: frozenset[str] = frozenset({
+    "monday works", "tuesday works", "wednesday works", "thursday works",
+    "friday works",
+})
+
+# Words that may come before the day without changing what was agreed.
+SLOT_LEAD_INS: frozenset[str] = frozenset({
+    "yes", "yeah", "yep", "ok", "okay", "sure", "fine", "alright", "great",
+    "perfect", "well", "actually", "honestly", "then", "and", "but", "so",
+    "oh", "next", "this", "i", "think", "guess",
+})
+
+# After agreeing a day: calling it off again. Only used to let an earlier
+# rejection stand.
+WITHDRAWAL_PHRASES: tuple[str, ...] = (
+    "changed my mind", "changed our mind", "changed our minds",
+    "on second thought", "on second thoughts", "take that back",
+    "cancel that", "cancel it", "cancel the", "scrap that", "scratch that",
+    "forget it", "never mind", "nevermind", "leave it", "let's not",
+    "don't bother", "don't book",
+    "doesn't work after all", "won't work after all", "can't make it after all",
+)
+
+# Words before "you're not a fit" that show the rep is repeating, supposing or
+# denying it rather than deciding it. Negators do the same.
+RELAY_CUES: frozenset[str] = frozenset({
+    "you", "said", "told", "mentioned", "hear", "heard", "hearing", "know",
+    "get", "understand", "understood", "think", "thinks", "feel", "feels",
+    "felt", "assume", "worried", "if", "whether", "unless",
+})
+
+# Hints that somebody asked not to be contacted. Wider than the patterns in
+# `opt_out.py` because these never create a rejection; they only stop one from
+# being taken back.
+OPT_OUT_PHRASES: tuple[str, ...] = (
+    "remove me", "remove us", "remove you",
+    "take me off", "take us off", "take you off",
+    "off your list", "off our list", "off the list",
+    "stop calling", "stop contacting", "stop emailing",
+    "don't call", "do not call", "never call",
+    "don't contact", "do not contact", "unsubscribe", "opt out",
+    "leave me alone", "leave us alone", "lose my number",
+    "delete my", "delete our data", "erase my", "erase our data",
+)
+
+# Someone else who sells to the prospect. Singular nouns that can only mean a
+# seller: "company", "team" and "consultant" may well speak for the prospect.
+VENDOR_NOUNS: tuple[str, ...] = (
+    "vendor", "supplier", "provider", "incumbent", "competitor",
+)
+
+# The person being spoken to, which from the prospect's side is the caller.
+LISTENER_TOKENS: frozenset[str] = frozenset({
+    "you", "your", "yours", "youre", "youve", "youll", "youd",
+})
 
 # --------------------------------------------------------------------------
 # Discourse helpers
@@ -334,6 +397,23 @@ PROSPECT_MARKERS: frozenset[str] = frozenset({
     "how much", "what's the price", "send me", "i'll need to",
     "we already have", "not interested", "our budget",
     "who else uses", "can it", "does it",
+})
+
+# What people say to show they are listening, without wanting the floor. Used by
+# `analysis.dynamics`, where an utterance qualifies only if *every* word of it is
+# covered, so "right, exactly" does and "right, but" does not.
+#
+# "no", "wait", "sorry" and questions are left out on purpose: said over someone,
+# they are how an interruption starts. "huh" and "hum" are what transcript
+# cleaning leaves of "uh-huh" and "um-hum".
+BACKCHANNELS: frozenset[str] = frozenset({
+    "mm", "mmm", "mhm", "hm", "hmm", "huh", "hum", "ah", "oh", "aha", "wow",
+    "yeah", "yes", "yep", "yup", "ok", "okay", "alright", "all right",
+    "right", "that's right", "sure", "for sure", "exactly", "absolutely",
+    "definitely", "totally", "of course", "true", "correct", "indeed",
+    "got it", "gotcha", "understood", "i see", "i understand",
+    "makes sense", "that makes sense", "fair enough", "interesting",
+    "great", "good", "nice", "cool", "perfect",
 })
 
 # Words with no analytical value, removed before topic extraction.
@@ -360,8 +440,3 @@ wasnt werent hasnt havent hadnt lets thatll theres heres gonna wanna gotta
 yes nope maybe also much many every
 """.split()
 )
-
-FILLER_TOKENS: frozenset[str] = frozenset({
-    "um", "uh", "erm", "ah", "eh", "hmm", "mm", "mhm", "uh-huh", "you know",
-    "i mean", "like", "sort of", "kind of",
-})

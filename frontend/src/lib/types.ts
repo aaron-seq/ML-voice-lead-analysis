@@ -1,14 +1,13 @@
 /**
  * Types mirroring the backend domain contract (backend/app/domain/models.py).
  *
- * Kept in sync by a contract test: `backend/tests/integration/test_openapi_contract.py`
- * asserts that every field the UI reads is present in the generated OpenAPI
- * schema, so a rename on either side fails CI rather than the dashboard.
+ * `backend/tests/integration/test_contract.py` fails when a field the dashboard
+ * reads disappears from the API. Add new ones to its `UI_CONTRACT`.
  */
 
 export type LeadBand = 'hot' | 'warm' | 'cold' | 'disqualified';
 
-export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type AnalysisStatus = 'pending' | 'completed' | 'failed';
 
 export type SpeakerRole = 'rep' | 'prospect' | 'unknown';
 
@@ -108,6 +107,12 @@ export interface CallOutcome {
   label: CallOutcomeLabel;
   confidence: number;
   evidence: Evidence[];
+  /**
+   * A rejection the prospect voiced and then reversed by agreeing a concrete
+   * meeting. Set only when that override decided the outcome; the engine also
+   * adds a metadata warning quoting it, which CallDetail already renders.
+   */
+  superseded_rejection: Evidence | null;
 }
 
 export interface NextAction {
@@ -124,6 +129,11 @@ export interface CallSummary {
 }
 
 export interface TalkMetrics {
+  /**
+   * Too much of the talk is from speakers whose side is unknown to split the
+   * call in two. Both ratios are then 0, meaning withheld rather than measured.
+   */
+  roles_uncertain: boolean;
   rep_talk_ratio: number;
   prospect_talk_ratio: number;
   longest_rep_monologue_words: number;
@@ -148,8 +158,15 @@ export interface ConversationDynamics {
   longest_rep_monologue_s: number | null;
   longest_prospect_turn_s: number | null;
   turn_count: number;
-  interruptions_by_rep: number;
-  interruptions_by_prospect: number;
+  /** Null when either side is unknown. */
+  interruptions_by_rep: number | null;
+  interruptions_by_prospect: number | null;
+  /**
+   * "Right" or "mm-hm" over someone who kept talking. Also null in analyses from
+   * before engine 1.3.0, whose interruption counts include these.
+   */
+  backchannels_by_rep: number | null;
+  backchannels_by_prospect: number | null;
   overtalk_seconds: number;
   rep_speech_rate_wpm: number | null;
   prospect_speech_rate_wpm: number | null;
@@ -226,7 +243,6 @@ export interface CallSummaryRow {
 }
 
 export interface CallDetail extends CallSummaryRow {
-  source_uri: string | null;
   analysis: CallAnalysis | null;
   transcript: Transcript | null;
 }
@@ -277,10 +293,6 @@ export interface PipelineAnalytics {
 export interface CallFilters {
   search?: string;
   band?: LeadBand[];
-  owner?: string;
-  min_score?: number;
-  sort_by?: string;
-  sort_desc?: boolean;
   page?: number;
   page_size?: number;
 }

@@ -11,21 +11,21 @@ reproducible from this module.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])|\n+")
+# Word, macOS and many dialers write typographic apostrophes. They are folded for
+# matching only: the transcript and every quote keep what the source wrote.
+_APOSTROPHES = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
 _CONTRACTIONS = {
     "won't": "will not", "can't": "cannot", "n't": " not",
     "'re": " are", "'ve": " have", "'ll": " will", "'m": " am",
 }
 
 
-def normalise(text: str) -> str:
-    """Fold to a comparable form: NFKC, lower-case, collapsed whitespace."""
-    text = unicodedata.normalize("NFKC", text)
-    return re.sub(r"\s+", " ", text).strip().lower()
+def _fold(text: str) -> str:
+    return text.translate(_APOSTROPHES).lower()
 
 
 def tokenize(text: str) -> list[str]:
@@ -34,7 +34,21 @@ def tokenize(text: str) -> list[str]:
     Apostrophes are removed rather than split so that "don't" -> "dont" matches
     the negator list, which stores the collapsed forms.
     """
-    return [t.replace("'", "") for t in _WORD_RE.findall(text.lower())]
+    return [t.replace("'", "") for t in _WORD_RE.findall(_fold(text))]
+
+
+def tokens_of(words: list[re.Match[str]]) -> list[str]:
+    """What ``tokenize`` gives for the text these ``find_words`` came from."""
+    return [word[0].replace("'", "") for word in words]
+
+
+def find_words(text: str) -> list[re.Match[str]]:
+    """The matches behind ``tokenize``, for callers that need the text between.
+
+    Offsets refer to each match's ``string``, not to ``text``: lower-casing can
+    change the length.
+    """
+    return list(_WORD_RE.finditer(_fold(text)))
 
 
 def split_sentences(text: str) -> list[str]:
@@ -51,24 +65,15 @@ def split_sentences(text: str) -> list[str]:
 def clean_transcript_text(text: str) -> str:
     """Strip transcription artifacts that would otherwise skew analysis."""
     text = re.sub(
-        r"\[(inaudible|unclear|crosstalk|silence|music|laughter|noise)[^\]]*\]",
+        r"\[(inaudible|unclear|crosstalk|silence|music|laughter|noise)[^\[\]]*\]",
         " ", text, flags=re.IGNORECASE,
     )
     text = re.sub(
-        r"\((inaudible|unclear|crosstalk)[^)]*\)", " ", text, flags=re.IGNORECASE
+        r"\((inaudible|unclear|crosstalk)[^()]*\)", " ", text, flags=re.IGNORECASE
     )
     text = re.sub(r"\b(um+|uh+|erm+|mm+hm*)\b", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
-
-
-def truncate_quote(text: str, limit: int = 220) -> str:
-    """Trim a quote to a readable length on a word boundary."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    cut = text[:limit].rsplit(" ", 1)[0]
-    return f"{cut}…"
 
 
 # Tokens a phrase may step over when matching. Restricted to function words
@@ -95,6 +100,27 @@ class PhraseMatch:
     end: int
     key: object = None
     skips: int = 0
+
+
+def quote_around(
+    text: str, words: list[re.Match[str]], match: PhraseMatch, limit: int = 220
+) -> str:
+    """The text, cut to a readable length that still contains the match.
+
+    ``words`` are its ``find_words``. A quote starts where the speaker did when
+    the match is near enough, and shortly before the match otherwise.
+    """
+    if len(text) <= limit:
+        return text
+    first, last = words[match.start].start(), words[match.end - 1].end()
+    start = 0
+    if last > limit - 20:
+        start = text.find(" ", max(0, first - limit // 3), first) + 1 or first
+    end = max(last, start + limit)
+    if end < len(text):
+        space = text.rfind(" ", last, end)
+        end = end if space == -1 else space
+    return f"{'…' if start else ''}{text[start:end]}{'…' if end < len(text) else ''}"
 
 
 class PhraseMatcher:
@@ -198,9 +224,3 @@ def is_question(text: str) -> bool:
         "would", "will", "should", "have", "has", "any",
     }
     return tokens[0] in openers
-
-
-def ngrams(tokens: list[str], n: int) -> list[tuple[str, ...]]:
-    if n <= 0 or len(tokens) < n:
-        return []
-    return [tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1)]

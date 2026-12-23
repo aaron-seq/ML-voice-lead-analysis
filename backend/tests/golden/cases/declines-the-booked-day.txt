@@ -1,0 +1,7 @@
+Rep: Hi Dana, this is Tom calling from Northwind, thanks for making the time.
+Prospect: We're struggling with manual reporting and we have budget for this. It's my decision.
+Rep: Shall we look at it together on Tuesday?
+Prospect: Tuesday works.
+Rep: Great, shall I send the invite?
+Prospect: No, thank you. I changed my mind.
+Rep: No problem, thanks for telling me.

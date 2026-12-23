@@ -7,6 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -20,6 +22,11 @@ logger = logging.getLogger(__name__)
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+
+# Held to the end of a transaction that creates tables, because looking for a table
+# and creating it are two steps: of several workers starting on an empty database,
+# one could fail and stop. For PostgreSQL; the number is arbitrary.
+SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(724139041)"
 
 
 def _engine_kwargs(url: str, echo: bool) -> dict:
@@ -36,6 +43,11 @@ def _engine_kwargs(url: str, echo: bool) -> dict:
             pool_pre_ping=True,  # survives a database restart or idle timeout
             pool_recycle=1800,
         )
+        if "+asyncpg" in url:
+            # date() truncates in the session's zone, so without this the
+            # analytics trend moves calls to another day on a server that is
+            # not configured for UTC.
+            kwargs["connect_args"] = {"server_settings": {"timezone": "UTC"}}
     return kwargs
 
 
@@ -65,8 +77,41 @@ async def create_schema() -> None:
     populated database should go through Alembic -- see docs/OPERATIONS.md.
     """
     engine = _require_engine()
+    is_postgres = engine.dialect.name == "postgresql"
     async with engine.begin() as connection:
+        lock = SCHEMA_LOCK if is_postgres else "BEGIN IMMEDIATE"
+        await connection.exec_driver_sql(lock)
         await connection.run_sync(Base.metadata.create_all)
+    if is_postgres:
+        await _drop_audit_foreign_key(engine)
+
+
+async def _drop_audit_foreign_key(engine: AsyncEngine) -> None:
+    """Stop an existing database from blanking the audit log.
+
+    Tables created by 1.0 have a foreign key that sets ``audit_events.call_id``
+    to NULL when the call is deleted, and ``create_all`` never alters a table.
+    SQLite does not enforce foreign keys, so it was never affected.
+    """
+    async with engine.connect() as connection:
+        keys = await connection.run_sync(
+            lambda sync: inspect(sync).get_foreign_keys("audit_events")
+        )
+    if not keys:
+        return
+    try:
+        async with engine.begin() as connection:
+            # Do not hang startup, or queue writers, behind a running backup.
+            await connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await connection.execute(text(
+                "ALTER TABLE audit_events "
+                "DROP CONSTRAINT IF EXISTS audit_events_call_id_fkey"
+            ))
+    except DBAPIError as exc:
+        logger.warning(
+            "Could not drop audit_events_call_id_fkey, so the audit log will lose "
+            "the ids of deleted calls. See docs/OPERATIONS.md: %s", exc.orig,
+        )
 
 
 async def dispose_engine() -> None:
@@ -106,8 +151,6 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 
 
 async def check_health() -> tuple[bool, str]:
-    from sqlalchemy import text
-
     try:
         engine = _require_engine()
         async with engine.connect() as connection:

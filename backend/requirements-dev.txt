@@ -1,4 +1,5 @@
--r requirements.txt
+# Includes boto3, so the S3 store is tested and audited rather than skipped.
+-r requirements-s3.txt
 
 pytest==9.1.1
 pytest-asyncio==1.4.0

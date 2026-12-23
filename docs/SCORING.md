@@ -1,20 +1,9 @@
 # The lead score
 
-## What it is, and what it is not
-
-The score is a **transparent weighted rubric** encoding standard sales
-qualification practice (BANT/MEDDIC). It is not a model trained on conversion
-outcomes.
-
-That distinction is the point. A supervised model needs labelled outcomes — did
-this lead convert? — which this project ships without. The previous codebase
-trained a classifier on **synthetic data** and reported "85%+ accuracy" in its
-README; that number described how well a model reproduced random numbers it had
-generated itself. A documented rubric is honest about being a rubric, is
-auditable line by line, and gives a sales team something they can argue with.
-
-**Use the score to prioritise a call list consistently. Do not read it as a
-probability of closing.**
+The score is a fixed, weighted rubric that follows common sales-qualification
+practice (BANT/MEDDIC). It was not trained on outcomes and has not been checked
+against them. **Use it to order a call list. Do not read it as a probability of
+closing.** Why a rubric: [ADR 0003](adr/0003-explainable-rubric-over-learned-model.md).
 
 ## The arithmetic
 
@@ -23,7 +12,7 @@ Positive components, weighted out of 100:
 | Component | Weight | Source |
 |---|---:|---|
 | Need | 20 | `NEED`, `TECHNICAL_FIT` signals |
-| Next step | 18 | `NEXT_STEP` signals |
+| Next step | 18 | `NEXT_STEP` signals, including an agreed day or a sent invite |
 | Budget | 15 | `BUDGET` signals |
 | Authority | 13 | `AUTHORITY` signals |
 | Timeline | 12 | `TIMELINE`, `URGENCY` signals |
@@ -31,21 +20,16 @@ Positive components, weighted out of 100:
 | Sentiment | 10 | Prospect sentiment level and trajectory |
 
 Each component contributes `raw × weight`, where `raw ∈ [0,1]` is the strength of
-the strongest matching signal plus a small corroboration bonus.
+the strongest matching signal plus a small corroboration bonus. Enthusiasm, competitor
+and social-proof signals are reported but add no points.
 
-**Talk share is measured in seconds when the transcript is timed**, and in words
-otherwise. These are not the same quantity: two speakers at different speech
-rates produce different word counts for identical airtime, and published vendor
-samples separate won from lost calls by around five points of *time* share — a
-margin a word-count proxy can swallow. The `engagement` component names which
-basis it used in its `detail` string, and the dashboard labels the figure "of
-airtime" or "of words". See [ADR 0006](adr/0006-conversation-dynamics-from-timings.md).
+Talk share is measured in seconds when the transcript is timed, and in words
+otherwise. The `engagement` detail says which.
 
-**Why these weights.** An agreed next step is the strongest single predictor that
-a deal advances, which is why it outranks enthusiasm by nearly two to one — a
-prospect who says "this is amazing" and books nothing is a worse lead than one
-who is lukewarm and puts time in the diary. Need is weighted highest because a
-deal without a problem to solve does not close regardless of the other four.
+An agreed next step outranks enthusiasm by nearly two to one: a prospect who says
+"this is amazing" and books nothing is a worse lead than a lukewarm one who puts
+time in the diary. Need weighs most because a deal without a problem to solve does
+not close.
 
 ### Penalties
 
@@ -61,19 +45,11 @@ Subtracted, capped at 35 points in aggregate:
 | Budget unconfirmed | 6 | Budget signal absent or weak |
 | Rep monologue | 6 | An uninterrupted rep stretch > 150s (timed) or > 400 words (untimed) |
 
-The cap exists so risk flags cannot drive an otherwise-strong call to zero.
-
-> **The rep-monologue flag is the least defensible number in this rubric, and
-> it may well be backwards for this product.** 2.5 minutes is widely repeated
-> coaching guidance for discovery calls, not a validated predictor. The
-> published *cold-call* research points the other way: successful cold calls
-> are reported to contain **longer** rep bursts, not shorter — one analysis puts
-> the average longest burst in a successful cold call at around 37 seconds,
-> with longer being better. This product is aimed at cold calls. The flag is
-> retained because it predates the move to timings and costs only 6 points, but
-> it is the first thing to calibrate once labelled outcomes exist, and the
-> honest answer today is that we do not know its sign. Tracked as a GitHub
-> issue.
+> **The rep-monologue penalty may be backwards.** 2.5 minutes is coaching guidance
+> for discovery calls. Published cold-call research reports that successful cold
+> calls have *longer* rep bursts, though its average of about 37 seconds is far
+> below this trigger. It is the first number to calibrate
+> ([#37](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/37)).
 
 ### Bands
 
@@ -82,13 +58,81 @@ The cap exists so risk flags cannot drive an otherwise-strong call to zero.
 | Hot | ≥ 72 |
 | Warm | ≥ 48 |
 | Cold | < 48 |
-| Disqualified | — set only by explicit rejection |
+| Disqualified | Set only by a rejection, never by a low score |
 
-**`DISQUALIFIED` is not a score threshold.** It is applied only when the prospect
-actually rejected the offering (outcome `not_interested` / `not_a_fit`, or a
-need/competitor objection at severity ≥ 0.85). A call that simply produced few
-signals is a *cold* lead, not a dead one. Collapsing the two would make "show me
-disqualified leads" return every thin transcript.
+## What disqualifies a call
+
+A call is disqualified when the deal was turned down (`not_interested` or
+`not_a_fit`), or on a need or competitor objection of severity 0.85 or more. One
+matched phrase can therefore decide the whole call. Wrongly keeping a rejection
+costs a second look and wrongly dropping one hides a "no", so anything unclear
+stays disqualified.
+
+**Rejections that do not count**
+
+- **Between the prospect and another vendor.** "The other vendor said we're not a
+  fit", or "we told the incumbent we're not interested in renewing".
+- **About a date**, or about what they use today. "That doesn't fit our timeline",
+  "our current tool doesn't fit".
+- **Supposed or denied.** "I wouldn't say we're not interested", "if you're not
+  interested, I'll hang up".
+- **"No, thank you" once a meeting is booked**, when the rep asked "anything else?" or
+  had just thanked them. To "shall I send the invite?" it is a refusal.
+
+**Requests not to be contacted** ("stop calling me", "take us off your list", "remove
+my number") end the call as `not_interested` on their own, even next to a day: "stop
+calling me every week". Nothing takes them back.
+
+**Rejections that are taken back.** All of these must hold:
+
+| Condition | So this does not count |
+|---|---|
+| The same prospect agrees, after rejecting | A colleague agreeing, or anyone whose role is unknown |
+| They name a day: "Tuesday works" | "That works", "schedule a demo", "does Tuesday work?" |
+| The phrase opens its clause | "I'll see if Tuesday works" |
+| They do not call it off again | "On second thought, cancel that" |
+| Nobody opted out anywhere in the call | "Take me off your list … Tuesday works" |
+| The seller did not turn the deal down | "You're not a fit for our plan" |
+
+The same agreement also stops an earlier objection from disqualifying, though its
+penalty stays. Nothing is overridden silently: `outcome.superseded_rejection` has
+the quote, and a warning names who said it.
+
+**Known mistakes**
+
+- *Stays disqualified:* a rep asking "so you're not interested?" whatever the answer,
+  vendors known only by name ("Datadog said we're not a
+  fit"), and "let's do Tuesday", "Tuesday at ten works" or "next week works".
+- *Disqualified by mistake:* a limited request, such as "don't call me at lunch" or "we
+  need our vendor to stop emailing us".
+- *Refusal missed:* wordings the list does not have, such as "we'll pass" or "I'd
+  rather you didn't ring". A day that is agreed and then called off still counts as
+  booked, unless they had turned the deal down before.
+
+## Which side each speaker is on
+
+Signals, engagement and talk time all depend on who is selling, so **label the
+speakers if you can**. Any number of people can be on each side.
+
+| Side | Words that state it |
+|---|---|
+| Seller | `Rep`, `Representative`, `Agent`, `Seller`, `Salesperson`, `Sales …`, and `Customer`/`Client` followed by `Success`, `Support` or `Service(s)` |
+| Buyer | `Prospect`, `Buyer`, `Customer`, `Client`, and `Lead` on its own |
+
+Case, digits and separators are ignored, so `rep_1` and `AGENT-01` work. A label
+that could be either (`Engineering Lead`, `Buyer's Agent`) states no side. If only
+one side is labelled and one other person does the rest of the talking, that person
+is the other side.
+
+Without labels, the engine compares two speakers: who uses a seller's phrases, who
+asks more questions, who spoke first. If that is close, or a third speaker carries
+real weight, every role stays `unknown`.
+
+**When more than 10% of the talk has no known side**,
+`talk_metrics.roles_uncertain` is `true`. No talk ratio is reported (the two
+`talk_metrics` ratios are `0`, the others `null`), engagement gets a neutral 6 of
+12, and a warning names the speakers. Above 10%, the error could exceed the gap
+published samples put between won and lost calls.
 
 ## Confidence
 
@@ -99,11 +143,11 @@ Reported separately from the score, on [0,1]:
 0.30 × breadth    (distinct signals found, saturating at 6)
 0.20 × diarised   (1.0 if speaker roles were inferred, else 0.4)
 0.10 × sentiment confidence
-0.05 × timed      (1.0 if the transcript carried timestamps)
+0.05 × timed      (1.0 if the transcript carried timestamps, else 0.8)
 ```
 
-A high score at low confidence means *promising but thin*, not *probably hot*.
-The dashboard shows a warning below 0.45.
+A high score at low confidence means *promising but thin*. The dashboard warns
+below 0.45.
 
 ## Tuning it for your funnel
 
@@ -151,25 +195,23 @@ SignalType.BUDGET: [
 ],
 ```
 
-Weights reflect **how diagnostic a phrase is of genuine intent**, not how
-enthusiastic it sounds. "What's the pricing?" is a stronger buying signal than
-"this is great."
+A weight says how diagnostic the phrase is of real intent, not how enthusiastic it
+sounds. How to add one, with a table of typical weights:
+[CONTRIBUTING.md](../CONTRIBUTING.md#add-a-phrase).
 
-Guidelines:
-
-- Prefer precision. A false "budget confirmed" costs far more trust than a miss.
-- Phrases match on token sequences with word boundaries, so `cost` will not fire
-  inside `costume`.
-- One skipped function word is tolerated: `send over` matches "send it over".
-- Negation is handled automatically — do not add negated variants as signals.
-- Add a test in `tests/unit/test_analysis.py` alongside any new phrase.
-- `TestLexiconHygiene` fails the build if a phrase appears under two signal
-  types, because the resulting strength would depend on dictionary ordering.
+- Prefer precision. A false "budget confirmed" costs more trust than a miss.
+- Phrases match whole words, and one skipped function word is allowed: `send over`
+  matches "send it over".
+- Negation is handled for you, so do not add negated variants. A negator reaches
+  three words forward and stops at the end of its sentence. The "no" in "no, I'm
+  the decision maker" answers a question and negates nothing.
+- Negation cancels an objection only if it is in `_DENIABLE_OBJECTIONS` in
+  `signals.py`: "not too expensive" is no objection, "we don't have the
+  bandwidth" still is.
 
 ## Conversation dynamics
 
-A separate, mostly **unscored** block on every analysis, computed from segment
-timings. Full rationale in
+A mostly **unscored** block computed from segment timings. Rationale:
 [ADR 0006](adr/0006-conversation-dynamics-from-timings.md).
 
 | Field | Meaning |
@@ -177,42 +219,30 @@ timings. Full rationale in
 | `rep_talk_time_ratio` | Rep's share of attributed speaking **time** |
 | `rep_talk_seconds`, `prospect_talk_seconds` | Summed turn durations |
 | `longest_rep_monologue_s` | Longest uninterrupted rep stretch, in seconds |
-| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was |
+| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was, backchannels aside |
+| `backchannels_by_rep` / `_by_prospect` | Short acknowledgements ("right", "mm-hm") over someone who kept talking |
 | `overtalk_seconds` | Total airtime with both parties speaking |
 | `rep_response_latency_s` / `prospect_…` | Mean silence before each side replies |
 | `rep_speech_rate_wpm` / `prospect_…` | Words per minute over time actually spent speaking |
-| `dead_air_ratio` | Share of the call nobody was speaking |
+| `dead_air_ratio` | Share of the call nobody was speaking, whether or not their side is known |
 | `prospect_share_by_third` | Prospect's share of talk time in each third of the call |
 | `observations` | Plain-language notes, each naming the number behind it |
 
-**Only two of these reach the score.** Talk-time ratio feeds the `engagement`
-component and monologue length feeds the `rep_monologue` risk, because both
-have published associations with call outcomes. The rest — interruptions,
-latency, speech rate, dead air, trajectory — are reported and charted but carry
-no weight. There is coaching guidance for them and no outcome study, and this
-project has no labelled conversion data to calibrate against
-([ADR 0003](adr/0003-explainable-rubric-over-learned-model.md)). Giving them
-weights would invent precision.
+Only talk-time ratio and monologue length reach the score, because only they have
+published associations with outcomes. The rest carry no weight until there is data
+to justify one.
 
-Two honest limits:
-
-- **Interruptions cannot tell intent.** A rep talking over a prospect to close
-  and a rep saying "mm-hm" in agreement are the same overlap. That ambiguity is
-  why the number is displayed, not scored.
-- **`prospect_share_by_third` is the useful one.** A prospect whose share climbs
-  from 20% to 55% warmed up; one who falls from 50% to 10% disengaged. Both
-  average to an unremarkable 35%, which is all a single talk ratio would show.
+- **A backchannel** lasts at most 2 seconds, uses only words in the `BACKCHANNELS`
+  list, and leaves the other person talking. Any other overlap is an interruption.
+- **Backchannel counts are a minimum.** Exports with abutting cues show none, and
+  transcript cleaning removes "um", "uh" and "mmhmm" first.
+- **Before engine 1.3.0** interruption counts included backchannels. Re-analyse to
+  separate them.
 
 ### Getting timings
 
-Every field is `null` and `available` is `false` unless the transcript carries
-per-segment timings. Nothing is estimated from word counts — a fabricated
-duration corrupts every per-minute figure downstream.
-
-Supported timed formats: **WebVTT**, **SRT**, **AWS Transcribe JSON**. Plain
-text `Rep:` / `Prospect:` transcripts are untimed by nature.
-
-`examples/transcripts/stark-timed-discovery.vtt` is a worked example.
-`callsense_conversation_dynamics_total{available="false"}` tracks how much of
-your corpus is missing timings, which is a property of your transcript export
-rather than of this service.
+Without per-segment timings `available` is `false` and nothing is estimated. Timed
+formats are **WebVTT**, **SRT** and **AWS Transcribe JSON**;
+`examples/transcripts/stark-timed-discovery.vtt` is an example.
+The metric `callsense_conversation_dynamics_total{available="false"}` counts calls
+that arrived without them.

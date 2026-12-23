@@ -7,6 +7,9 @@
  * real, useful measurement and must not be displayed as missing data, which is
  * what a `{dynamics.interruptions_by_rep && ...}` guard would do.
  *
+ * A null is different: the engine withholds any figure that depends on knowing
+ * who is on which side when it does not know, and the panel says so.
+ *
  * When timings are absent the panel says so and names the fix, because the
  * reason is actionable by the reader: it is a property of their transcript
  * export, not of this call.
@@ -77,12 +80,21 @@ export function ConversationDynamics({ dynamics }: { dynamics: Dynamics }) {
         </ul>
       )}
 
+      {dynamics.rep_talk_time_ratio === null && (
+        <p className="muted small">
+          Not split into rep and prospect, because it is not clear who is on
+          which side. Figures marked &ldquo;—&rdquo; depend on that.
+        </p>
+      )}
+
       <dl className="stat-grid">
         <div>
           <dt>Talk time (rep)</dt>
           <dd>
             {formatPercent(dynamics.rep_talk_time_ratio)}
-            <span className="muted"> {seconds(dynamics.rep_talk_seconds)}</span>
+            {dynamics.rep_talk_seconds !== null && (
+              <span className="muted"> {seconds(dynamics.rep_talk_seconds)}</span>
+            )}
           </dd>
         </div>
         <div>
@@ -92,10 +104,20 @@ export function ConversationDynamics({ dynamics }: { dynamics: Dynamics }) {
         <div>
           <dt>Interruptions</dt>
           <dd>
-            {dynamics.interruptions_by_rep} by rep
+            {dynamics.interruptions_by_rep ?? '—'} by rep
             <span className="muted">
               {' / '}
-              {dynamics.interruptions_by_prospect} by prospect
+              {dynamics.interruptions_by_prospect ?? '—'} by prospect
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt>Backchannels</dt>
+          <dd>
+            {dynamics.backchannels_by_rep ?? '—'} by rep
+            <span className="muted">
+              {' / '}
+              {dynamics.backchannels_by_prospect ?? '—'} by prospect
             </span>
           </dd>
         </div>
@@ -128,6 +150,12 @@ export function ConversationDynamics({ dynamics }: { dynamics: Dynamics }) {
           <dd>{formatPercent(dynamics.dead_air_ratio)}</dd>
         </div>
       </dl>
+
+      <p className="muted small">
+        A backchannel is a short &ldquo;right&rdquo; or &ldquo;mm-hm&rdquo; over
+        someone who keeps talking: a sign of listening, so it is not counted as an
+        interruption. Neither affects the lead score.
+      </p>
 
       {dynamics.prospect_share_by_third && (
         <>

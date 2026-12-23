@@ -10,7 +10,10 @@ failure mode this separation prevents.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
+from collections.abc import Awaitable
 
 from fastapi import APIRouter, Response, status
 from fastapi.responses import PlainTextResponse
@@ -21,13 +24,26 @@ from app.core.errors import NotFoundError
 from app.core.metrics import registry
 from app.db.session import check_health as check_database
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["System"])
+
+# A dependency that takes longer is down as far as a caller is concerned. Closing
+# a database connection that hangs can add two seconds.
+CHECK_TIMEOUT_S = 2.0
 
 _STARTED_AT = time.monotonic()
 
 
 def _uptime() -> float:
     return round(time.monotonic() - _STARTED_AT, 2)
+
+
+async def _bounded(check: Awaitable[tuple[bool, str]]) -> tuple[bool, str]:
+    try:
+        async with asyncio.timeout(CHECK_TIMEOUT_S):
+            return await check
+    except TimeoutError:
+        return False, f"no answer within {CHECK_TIMEOUT_S:g} s"
 
 
 @router.get("/health/live", summary="Liveness probe")
@@ -47,28 +63,26 @@ async def readiness(
     """Verify every dependency needed to serve requests.
 
     Returns 503 when a hard dependency is down so a load balancer stops
-    routing to this instance.
+    routing to this instance. The reason goes to the log, not the response:
+    this endpoint is unauthenticated.
     """
-    components: dict[str, HealthComponent] = {}
+    database, storage = await asyncio.gather(
+        _bounded(check_database()), _bounded(blobs.health())
+    )
+    checks = {"database": database, "storage": storage, "engine": (True, "")}
+    for name, (ok, detail) in checks.items():
+        if not ok:
+            logger.warning("Not ready: %s: %s", name, detail)
 
-    db_ok, db_detail = await check_database()
-    components["database"] = HealthComponent(ok=db_ok, detail=db_detail)
-
-    store_ok, store_detail = await blobs.health()
-    components["storage"] = HealthComponent(ok=store_ok, detail=store_detail)
-
-    components["engine"] = HealthComponent(ok=True, detail="lexicon-v1")
-
-    healthy = all(component.ok for component in components.values())
+    healthy = all(ok for ok, _ in checks.values())
     if not healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return HealthResponse(
         status="healthy" if healthy else "unhealthy",
         version=settings.app_version,
-        environment=settings.environment.value,
         uptime_seconds=_uptime(),
-        components=components,
+        components={name: HealthComponent(ok=ok) for name, (ok, _) in checks.items()},
     )
 
 
@@ -110,7 +124,6 @@ async def root(settings: SettingsDep) -> dict:
     return {
         "service": settings.app_name,
         "version": settings.app_version,
-        "environment": settings.environment.value,
         "docs": settings.docs_url,
         "health": "/health/ready",
         "api": settings.api_prefix,

@@ -1,0 +1,56 @@
+name: Bug report
+description: Something crashes, or a call is scored or read wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste a real customer conversation.** Reword it until it is synthetic; a two-line example that still shows the problem is ideal.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Analysis result (score, outcome, signal, objection, speaker roles)
+        - Transcript parsing
+        - API or CLI
+        - Dashboard
+        - Deployment or configuration
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong score or finding, say which one is wrong and why a salesperson would disagree with it.
+    validations:
+      required: true
+  - type: textarea
+    id: transcript
+    attributes:
+      label: Smallest synthetic transcript or command that shows it
+      placeholder: |
+        Rep: Shall we look at a demo next week?
+        Prospect: ...
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: "`python -m app.cli.main analyse call.txt --json` is the most useful form. Remove API keys and customer data."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Commit SHA, and `engine_version` from the analysis if it is about a result.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: Ubuntu 24.04, Python 3.12, SQLite

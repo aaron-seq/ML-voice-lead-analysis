@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 
 import { ApiError, api } from '@/lib/api';
-import { BAND_COLOR, BAND_LABEL, formatPercent, titleise } from '@/lib/format';
+import { BAND_LABEL, formatPercent, titleise } from '@/lib/format';
 import type { LeadBand, PipelineAnalytics } from '@/lib/types';
 
 import { EmptyState } from './ui/EmptyState';
@@ -24,17 +24,44 @@ export function PipelineOverview() {
   const [data, setData] = useState<PipelineAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<ApiError | null>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  async function handleExport() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const result = await api.exportCsv();
+      const url = URL.createObjectURL(result.csv);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'callsense-calls.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+      setTruncated(result.truncated);
+    } catch (err) {
+      setExportError(err as ApiError);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     api
       .analytics(30)
       .then(setData)
       .catch((err) => setError(err as ApiError))
       .finally(() => setLoading(false));
-  }, []);
+  }, [attempt]);
 
   if (loading) return <Spinner label="Loading analytics…" />;
-  if (error) return <ErrorNotice error={error} />;
+  if (error) {
+    return <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
   if (!data) return null;
 
   if (data.total_calls === 0) {
@@ -102,11 +129,8 @@ export function PipelineOverview() {
                 <span className="band-bar-label">{BAND_LABEL[band]}</span>
                 <span className="band-bar-track">
                   <span
-                    className="band-bar-fill"
-                    style={{
-                      width: `${pct}%`,
-                      ['--band-color' as string]: BAND_COLOR[band].light,
-                    }}
+                    className={`band-bar-fill band-${band}`}
+                    style={{ width: `${pct}%` }}
                   />
                 </span>
                 <span className="band-bar-value">
@@ -186,10 +210,22 @@ export function PipelineOverview() {
         )}
       </div>
 
+      {exportError && <ErrorNotice error={exportError} />}
+      {truncated && (
+        <p className="muted small" role="status">
+          Only the newest calls fit in the export. Use the API&rsquo;s filters to
+          get the rest.
+        </p>
+      )}
       <p className="muted small">
-        <a href={api.exportCsvUrl()} download>
-          Export all calls as CSV
-        </a>
+        <button
+          type="button"
+          className="link-button"
+          onClick={handleExport}
+          disabled={exporting}
+        >
+          {exporting ? 'Exporting…' : 'Export all calls as CSV'}
+        </button>
       </p>
     </div>
   );

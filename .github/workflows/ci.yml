@@ -12,6 +12,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: '3.11'
   NODE_VERSION: '22'
@@ -20,10 +23,14 @@ jobs:
   backend:
     name: Backend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2  # HEAD^1 is the base branch in a pull request
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -48,13 +55,6 @@ jobs:
         working-directory: backend
         run: mypy app
 
-      # A newly disclosed advisory in a pinned dependency should fail the build,
-      # not sit unnoticed. The as-merged dependency set carried 14 known
-      # vulnerabilities across 3 packages before this gate existed.
-      - name: Dependency audit
-        working-directory: backend
-        run: pip-audit -r requirements.txt -r requirements-dev.txt --strict
-
       - name: Security static analysis
         working-directory: backend
         run: bandit -q -r app
@@ -64,6 +64,9 @@ jobs:
       # coverage of the analysis engine regresses.
       - name: Test
         working-directory: backend
+        env:
+          # Moved golden scores need a newer ENGINE_VERSION than the base has.
+          GOLDEN_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
           pytest --cov=app --cov-report=term-missing --cov-report=xml \
                  --cov-fail-under=80
@@ -74,6 +77,14 @@ jobs:
       - name: Benchmarks
         working-directory: backend
         run: pytest tests/test_benchmarks.py -s -q
+
+      # A newly disclosed advisory in a pinned dependency should fail the build,
+      # not sit unnoticed. The as-merged dependency set carried 14 known
+      # vulnerabilities across 3 packages before this gate existed.
+      # After the tests, so an advisory published today does not hide their result.
+      - name: Dependency audit
+        working-directory: backend
+        run: pip-audit -r requirements.txt -r requirements-dev.txt --strict
 
       # Retrains the sentiment model on real data and re-runs the comparison
       # against the lexicon baseline. Non-blocking: it needs network access to
@@ -88,7 +99,7 @@ jobs:
 
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-xml
           path: backend/coverage.xml
@@ -97,6 +108,7 @@ jobs:
   backend-postgres:
     name: Backend (PostgreSQL)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -104,6 +116,9 @@ jobs:
           POSTGRES_DB: callsense_test
           POSTGRES_USER: callsense
           POSTGRES_PASSWORD: callsense
+          # Deliberately not UTC, so a query that leans on the server's time
+          # zone fails here instead of in someone's deployment.
+          POSTGRES_INITDB_ARGS: --set timezone=America/New_York
         options: >-
           --health-cmd "pg_isready -U callsense -d callsense_test"
           --health-interval 10s
@@ -111,8 +126,10 @@ jobs:
           --health-retries 5
         ports: ['5432:5432']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -141,12 +158,15 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -159,13 +179,9 @@ jobs:
       - name: Dependency audit (production)
         run: npm audit --omit=dev --audit-level=high
 
-      # Informational: the dev tree too. Not blocking, because some advisories
-      # have no fixed version at all -- GHSA-vfj7-8cjw-p6xm covers *every*
-      # release of `braces`, which reaches us only through
-      # @next/eslint-plugin-next -> fast-glob -> micromatch. Blocking on an
-      # unfixable advisory in a lint dependency trains people to ignore the
-      # audit, which costs more than it protects. Still printed so a dev-tree
-      # advisory that *is* fixable gets noticed.
+      # Informational: the dev tree too. Not blocking, because a lint dependency
+      # can carry an advisory that has no fixed release, and a gate nobody can
+      # satisfy trains people to ignore the audit.
       - name: Dependency audit (including dev)
         continue-on-error: true
         run: npm audit --audit-level=high
@@ -184,37 +200,47 @@ jobs:
   accessibility:
     name: Accessibility
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # axe-core and Playwright are exact-pinned devDependencies, so `npm ci`
+      # installs the same versions every run and `playwright install` fetches
+      # the browser matched to them. They used to be installed here unpinned
+      # with --no-save, which let a new axe release start enforcing a rule
+      # (label-content-name-mismatch, in 4.14) and fail an unrelated PR with no
+      # code change. New rules should arrive in a version-bump PR, where a
+      # failure is attributable, not in whichever PR runs next.
       - name: Install
         run: |
           pip install -r backend/requirements.txt
           cd frontend && npm ci && npx playwright install --with-deps chromium
-          npm install --no-save @axe-core/playwright playwright
 
       - name: Seed and boot
         run: |
+          (cd frontend && npm run build)  # in the foreground, so a failure stops here
           cd backend
           python -m app.cli.main import ../examples/transcripts
           uvicorn app.main:app --host 127.0.0.1 --port 8000 &
-          cd ../frontend && npm run build && npx next start -p 3000 &
+          (cd ../frontend && npx next start -p 3000) &
           for i in $(seq 1 60); do
             curl -sf localhost:3000 >/dev/null && \
             curl -sf localhost:8000/health/live >/dev/null && break
             sleep 2
           done
 
-      # WCAG 2.1 A/AA via axe-core, across every view in both colour schemes.
+      # WCAG 2.1 A/AA via axe-core: every view, both colour schemes, desktop and phone.
       # Fails the build on any violation.
       - name: axe-core audit
         run: cd frontend && node scripts/a11y-audit.mjs
@@ -222,10 +248,13 @@ jobs:
   end-to-end:
     name: End-to-end smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -250,9 +279,10 @@ jobs:
             sleep 1
           done
           curl -sf localhost:8000/health/ready | tee /dev/stderr | grep -q '"status":"healthy"'
-          curl -sf "localhost:8000/api/v1/calls?page_size=5" | grep -q '"lead_band"'
-          curl -sf localhost:8000/api/v1/analytics/pipeline | grep -q 'band_breakdown'
-          curl -sf localhost:8000/api/v1/export/calls.csv | head -1 | grep -q 'lead_score'
+          # Values, not key names: every example must have been analysed.
+          curl -sf localhost:8000/api/v1/calls | jq -e '[.items[] | select(.lead_band)] | length == 6'
+          curl -sf localhost:8000/api/v1/analytics/pipeline | jq -e '.analysed_calls == 6 and .failed_calls == 0'
+          curl -sf localhost:8000/api/v1/export/calls.csv | grep -c ',hot,'
 
           # Analyse through HTTP, not just the CLI: the import above runs in a
           # separate process, so without this the server under test has never
@@ -260,10 +290,39 @@ jobs:
           curl -sf -X POST localhost:8000/api/v1/calls \
             -H 'Content-Type: application/json' \
             -d '{"title":"smoke","transcript":"Rep: Hi, can I ask how you handle pipelines today?\nProspect: It is a mess, we have budget approved and need this by March.\nRep: Shall we book a follow up on Tuesday?\nProspect: Yes, Tuesday works."}' \
-            | tee /dev/stderr | grep -q '"lead_band"'
+            | jq -e '.analysis.outcome.label == "meeting_booked" and .lead_band != "disqualified"'
 
           # Declared metrics must render on a cold worker too, so assert both:
           # the name is always exposed, and a real analysis moved the counter.
           curl -sf localhost:8000/metrics | tee /tmp/metrics.txt | grep -q '# TYPE callsense_analyses_total counter'
           grep -q '^callsense_analyses_total{' /tmp/metrics.txt
           grep -q 'callsense_conversation_dynamics_total' /tmp/metrics.txt
+
+      # `pip install ./backend` was broken for a while because nothing ran it.
+      - name: Install as a package, away from the checkout
+        run: |
+          python -m venv /tmp/package && /tmp/package/bin/pip install -q ./backend
+          cd /tmp && /tmp/package/bin/callsense analyse \
+            "$GITHUB_WORKSPACE/examples/transcripts/northwind-discovery.txt"
+
+  docker:
+    name: Docker Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Score a call and open the dashboard
+        run: |
+          curl -sf -F file=@examples/transcripts/northwind-discovery.txt \
+            localhost:8000/api/v1/calls/upload | jq -e '.lead_band == "hot"'
+          curl -sf --retry 10 --retry-all-errors --retry-delay 1 -o /dev/null localhost:3000
+
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs

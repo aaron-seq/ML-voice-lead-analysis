@@ -41,14 +41,14 @@ class EmptyTranscriptError(ValidationError):
     code = "empty_transcript"
 
 
+class PayloadTooLargeError(CallSenseError):
+    status_code = 413
+    code = "payload_too_large"
+
+
 class NotFoundError(CallSenseError):
     status_code = 404
     code = "not_found"
-
-
-class ConflictError(CallSenseError):
-    status_code = 409
-    code = "conflict"
 
 
 class AuthenticationError(CallSenseError):
@@ -69,8 +69,3 @@ class RateLimitError(CallSenseError):
 class StorageError(CallSenseError):
     status_code = 502
     code = "storage_error"
-
-
-class AnalysisError(CallSenseError):
-    status_code = 500
-    code = "analysis_failed"

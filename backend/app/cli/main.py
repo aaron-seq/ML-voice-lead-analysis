@@ -102,6 +102,12 @@ def render_analysis(analysis: CallAnalysis, colour: bool = True) -> str:
     return "\n".join(lines)
 
 
+def _configured_engine() -> AnalysisEngine:
+    from app.core.config import EngineSettings
+
+    return AnalysisEngine.from_settings(EngineSettings())
+
+
 def cmd_analyse(args: argparse.Namespace) -> int:
     """Analyse one transcript and print or dump the result."""
     path = Path(args.path)
@@ -109,7 +115,7 @@ def cmd_analyse(args: argparse.Namespace) -> int:
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
 
-    engine = AnalysisEngine()
+    engine = _configured_engine()
     try:
         transcript, analysis = engine.analyse_text(
             path.read_bytes(), call_id=path.stem, filename=path.name
@@ -127,9 +133,13 @@ def cmd_analyse(args: argparse.Namespace) -> int:
         print(render_analysis(analysis, colour=colour))
 
     if args.out:
-        Path(args.out).write_text(
-            json.dumps(analysis.model_dump(mode="json"), indent=2), encoding="utf-8"
-        )
+        try:
+            Path(args.out).write_text(
+                json.dumps(analysis.model_dump(mode="json"), indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            print(f"error: cannot write {args.out}: {exc.strerror}", file=sys.stderr)
+            return 1
         print(f"  Written to {args.out}")
     return 0
 
@@ -193,7 +203,7 @@ async def _import_all(files: list[Path], args: argparse.Namespace) -> int:
         await dispose_engine()
 
     print(f"\nImported {succeeded} call(s), {failed} failed.")
-    return 1 if failed and not succeeded else 0
+    return 1 if failed else 0
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -204,8 +214,8 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     print(f"\n  API key ({args.role}):\n\n    {key}\n")
     print("  Add it to your environment:\n")
     print(f'    AUTH_ENABLED=true\n    API_KEYS="{key}:{args.role}"\n')
-    print("  Store it in a secret manager. It cannot be recovered from the "
-          "server,\n  which only keeps a hash.\n")
+    print("  Store it in a secret manager. It is not shown or logged anywhere "
+          "else.\n")
     return 0
 
 
@@ -217,8 +227,13 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     if not path.is_file():
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
-    print(evaluate(path).render())
-    return 0
+    try:
+        report = evaluate(path, _configured_engine())
+    except CallSenseError as exc:
+        print(f"error: {exc.message}", file=sys.stderr)
+        return 1
+    print(report.render())
+    return 1 if report.errors and not report.n else 0
 
 
 def cmd_train(args: argparse.Namespace) -> int:

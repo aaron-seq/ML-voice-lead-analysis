@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a change, starting from the problem
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what gets in the way?
+      description: The situation matters more than the solution. Who hits this, and how often?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you handle it today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like instead?
+      description: |
+        If it changes a score, say how the user would see why. Every finding must carry evidence from the transcript (see CONTRIBUTING.md).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I checked the [roadmap](https://github.com/aaron-seq/ML-voice-lead-analysis/blob/main/docs/ROADMAP.md) and open issues.
+          required: true

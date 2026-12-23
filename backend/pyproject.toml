@@ -1,13 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "callsense"
 version = "1.0.0"
 description = "Call intelligence for sales teams — explainable lead scoring from call transcripts"
-readme = "../README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+# requirements.txt is the only dependency list. Its exact pins would be wrong
+# for a library, but this is an application installed into its own environment.
+dynamic = ["dependencies"]
 
 [project.scripts]
 callsense = "app.cli.main:main"
+
+[tool.setuptools]
+packages.find.include = ["app*"]
+dynamic.dependencies.file = ["requirements.txt"]
 
 [tool.ruff]
 line-length = 90

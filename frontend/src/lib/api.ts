@@ -7,13 +7,11 @@
  */
 
 import type {
-  CallAnalysis,
   CallDetail,
   CallFilters,
   CallSummaryRow,
   Paginated,
   PipelineAnalytics,
-  Transcript,
 } from './types';
 
 const BASE_URL = (
@@ -48,56 +46,59 @@ interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { timeoutMs = 30_000, headers, ...rest } = options;
+async function toApiError(response: Response): Promise<ApiError> {
+  const requestId = response.headers.get('X-Request-ID');
+  let code = `http_${response.status}`;
+  let message = response.statusText || 'Request failed';
+  let context: Record<string, unknown> = {};
+  try {
+    const body = await response.json();
+    code = body.code ?? code;
+    message = body.message ?? message;
+    context = body.context ?? {};
+  } catch {
+    // Non-JSON error body (a proxy error page, say). Keep the status text.
+  }
+  return new ApiError(message, response.status, code, context, requestId);
+}
 
-  // Without a timeout a hung backend leaves the UI spinning forever.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** Send a request and `read` the response, or throw an `ApiError`. */
+async function send<T>(
+  path: string,
+  options: RequestOptions,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
+  const { timeoutMs = 30_000, headers, ...rest } = options;
 
   const requestHeaders: Record<string, string> = { ...(headers as object) };
   if (API_KEY) requestHeaders['X-API-Key'] = API_KEY;
 
-  let response: Response;
+  // Without a timeout a hung backend leaves the UI spinning forever. `read` runs
+  // under it too, because a response can also stall after its headers.
+  const signal = AbortSignal.timeout(timeoutMs);
   try {
-    response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetch(`${BASE_URL}${path}`, {
       ...rest,
       headers: requestHeaders,
-      signal: controller.signal,
+      signal,
     });
+    if (!response.ok) throw await toApiError(response);
+    return await read(response);
   } catch (err) {
-    clearTimeout(timer);
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError('The request timed out.', 0, 'timeout');
-    }
+    if (err instanceof ApiError) throw err;
+    if (signal.aborted) throw new ApiError('The request timed out.', 0, 'timeout');
     throw new ApiError(
       `Could not reach the API at ${BASE_URL}. Is the backend running?`,
       0,
       'network_error',
     );
   }
-  clearTimeout(timer);
+}
 
-  if (response.status === 204) return undefined as T;
-
-  const requestId = response.headers.get('X-Request-ID');
-
-  if (!response.ok) {
-    let code = `http_${response.status}`;
-    let message = response.statusText || 'Request failed';
-    let context: Record<string, unknown> = {};
-    try {
-      const body = await response.json();
-      code = body.code ?? code;
-      message = body.message ?? message;
-      context = body.context ?? {};
-    } catch {
-      // Non-JSON error body (a proxy error page, say). Keep the status text.
-    }
-    throw new ApiError(message, response.status, code, context, requestId);
-  }
-
-  return (await response.json()) as T;
+function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return send(path, options, async (response) =>
+    response.status === 204 ? (undefined as T) : ((await response.json()) as T),
+  );
 }
 
 function buildQuery(filters: CallFilters): string {
@@ -105,14 +106,6 @@ function buildQuery(filters: CallFilters): string {
   if (filters.search) params.set('search', filters.search);
   // Repeated key, not a comma list — matches FastAPI's list query parsing.
   filters.band?.forEach((b) => params.append('band', b));
-  if (filters.owner) params.set('owner', filters.owner);
-  if (filters.min_score !== undefined) {
-    params.set('min_score', String(filters.min_score));
-  }
-  if (filters.sort_by) params.set('sort_by', filters.sort_by);
-  if (filters.sort_desc !== undefined) {
-    params.set('sort_desc', String(filters.sort_desc));
-  }
   params.set('page', String(filters.page ?? 1));
   params.set('page_size', String(filters.page_size ?? 20));
   return params.toString();
@@ -158,18 +151,6 @@ export const api = {
     });
   },
 
-  analyseOnly(transcript: string): Promise<{
-    analysis: CallAnalysis;
-    transcript: Transcript;
-  }> {
-    return request(`${API_PREFIX}/calls/analyse`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ transcript }),
-      timeoutMs: 60_000,
-    });
-  },
-
   reanalyse(id: string): Promise<CallDetail> {
     return request(`${API_PREFIX}/calls/${encodeURIComponent(id)}/reanalyse`, {
       method: 'POST',
@@ -187,10 +168,18 @@ export const api = {
     return request(`${API_PREFIX}/analytics/pipeline?days=${days}`);
   },
 
-  exportCsvUrl(filters: CallFilters = {}): string {
-    const params = new URLSearchParams();
-    filters.band?.forEach((b) => params.append('band', b));
-    if (filters.owner) params.set('owner', filters.owner);
-    return `${BASE_URL}${API_PREFIX}/export/calls.csv?${params.toString()}`;
+  /**
+   * Fetched rather than linked: a plain `<a href>` cannot send the API key, so
+   * the export returned 401 on every deployment with authentication on.
+   */
+  exportCsv(): Promise<{ csv: Blob; truncated: boolean }> {
+    return send(
+      `${API_PREFIX}/export/calls.csv`,
+      { timeoutMs: 120_000 },
+      async (response) => ({
+        csv: await response.blob(),
+        truncated: response.headers.get('X-Export-Truncated') === 'true',
+      }),
+    );
   },
 };

@@ -13,9 +13,9 @@ import json
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -31,17 +31,53 @@ class StorageBackend(StrEnum):
     S3 = "s3"
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+def default_data_dir(source_root: Path) -> Path:
+    """Where the default database and blobs live, given the parent of ``app/``.
+
+    ``<repo>/data`` in a checkout, which includes an editable install. A regular
+    install has no repository around it -- the same arithmetic would put
+    customer data inside the Python installation -- so it uses ``./data``.
+    """
+    if (source_root / "pyproject.toml").is_file():
+        return source_root.parent / "data"
+    return Path.cwd() / "data"
 
 
-class Settings(BaseSettings):
+DATA_DIR = default_data_dir(Path(__file__).resolve().parents[2])
+
+
+class EngineSettings(BaseSettings):
+    """The settings that change a score.
+
+    Separate so that ``analyse`` gives the result the API would, without also
+    needing the database, storage and API keys that ``Settings`` validates.
+    """
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # Startup errors go to logs, and the input they would quote has API keys.
+        hide_input_in_errors=True,
     )
 
+    enable_transformer_sentiment: bool = Field(
+        False,
+        description="Opt in to a transformer sentiment model. Off by default: "
+        "the lexicon analyzer needs no model download and is deterministic.",
+    )
+    transformer_model: str = "cardiffnlp/twitter-roberta-base-sentiment-latest"
+    enable_trained_sentiment: bool = Field(
+        False,
+        description="Use the SST-2-trained classifier instead of the lexicon. "
+        "Off by default because it is measurably better on SST-2 (0.814 vs "
+        "0.568) and slightly worse on sales language (0.600 vs 0.618) -- see "
+        "docs/ML.md. Requires requirements-ml.txt and a trained model.",
+    )
+
+
+class Settings(EngineSettings):
     # -- Identity ---------------------------------------------------------
     app_name: str = "CallSense"
     app_version: str = "1.0.0"
@@ -69,14 +105,14 @@ class Settings(BaseSettings):
 
     # -- Persistence ------------------------------------------------------
     database_url: str = Field(
-        f"sqlite+aiosqlite:///{REPO_ROOT / 'data' / 'callsense.db'}",
+        f"sqlite+aiosqlite:///{DATA_DIR / 'callsense.db'}",
         description="Async SQLAlchemy URL. Postgres: postgresql+asyncpg://...",
     )
     db_echo: bool = False
 
     # -- Blob storage -----------------------------------------------------
     storage_backend: StorageBackend = StorageBackend.LOCAL
-    storage_local_path: Path = REPO_ROOT / "data" / "blobs"
+    storage_local_path: Path = DATA_DIR / "blobs"
     s3_bucket: str | None = None
     s3_prefix: str = "callsense/"
     aws_region: str = "us-east-1"
@@ -102,21 +138,7 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(
         120, description="Per-principal request budget. 0 disables limiting."
     )
-
-    # -- Analysis engine --------------------------------------------------
-    enable_transformer_sentiment: bool = Field(
-        False,
-        description="Opt in to a transformer sentiment model. Off by default: "
-        "the lexicon analyzer needs no model download and is deterministic.",
-    )
-    transformer_model: str = "cardiffnlp/twitter-roberta-base-sentiment-latest"
-    enable_trained_sentiment: bool = Field(
-        False,
-        description="Use the SST-2-trained classifier instead of the lexicon. "
-        "Off by default because it is measurably better on SST-2 (0.814 vs "
-        "0.568) and slightly worse on sales language (0.600 vs 0.618) -- see "
-        "docs/ML.md. Requires requirements-ml.txt and a trained model.",
-    )
+    rate_limit_backend: Literal["memory", "postgres"] = "memory"
 
     # -- Observability ----------------------------------------------------
     log_level: str = "INFO"
@@ -148,6 +170,33 @@ class Settings(BaseSettings):
             if stripped.startswith("["):
                 return json.loads(stripped)
             return [item.strip() for item in stripped.split(",") if item.strip()]
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def _valid_database_url(cls, value: str) -> str:
+        """Refuse a URL that the driver would misread, without repeating it: the
+        parser's own message quotes part of the password."""
+        from sqlalchemy.engine import make_url  # `analyse` runs without it.
+
+        try:
+            misread = "@" in (make_url(value).host or "")
+        except Exception:
+            misread = True
+        if misread:
+            raise ValueError(
+                "DATABASE_URL cannot be read. Special characters in the password "
+                "must be percent-encoded, for example '@' as %40"
+            ) from None
+        return value
+
+    @field_validator("rate_limit_backend")
+    @classmethod
+    def _shared_limit_needs_postgres(cls, value: str, info: ValidationInfo) -> str:
+        # Absent when the URL itself was refused, which is error enough.
+        url = info.data.get("database_url", "postgresql")
+        if value == "postgres" and not url.startswith("postgresql"):
+            raise ValueError("'postgres' needs a PostgreSQL DATABASE_URL")
         return value
 
     @field_validator("log_format")

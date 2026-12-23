@@ -8,7 +8,7 @@
  * their answer in the first screenful.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ApiError, api } from '@/lib/api';
 import {
@@ -58,16 +58,21 @@ function buildEvidenceMap(call: CallDetailType): Record<string, Evidence[]> {
 
 export function CallDetailView({
   callId,
+  onChanged,
   onDeleted,
 }: {
   callId: string;
+  /** Called after a re-analysis, whose new band or status the list must show. */
+  onChanged?: () => void;
   onDeleted?: () => void;
 }) {
   const [call, setCall] = useState<CallDetailType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,12 +95,20 @@ export function CallDetailView({
     return () => {
       cancelled = true;
     };
-  }, [callId]);
+  }, [callId, attempt]);
+
+  // Focus is on something around the heading, not on a control, when a button was
+  // disabled or removed while it had focus, or when the page moved it here.
+  useEffect(() => {
+    if (!busy && document.activeElement?.contains(headingRef.current)) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy, loading]);
 
   async function handleReanalyse() {
     setBusy(true);
     try {
-      await api.reanalyse(callId);
+      await api.reanalyse(callId).finally(onChanged);
       setCall(await api.getCall(callId, true));
       setError(null);
     } catch (err) {
@@ -120,39 +133,74 @@ export function CallDetailView({
   }
 
   if (loading) return <Spinner label="Loading call…" />;
-  if (error && !call) return <ErrorNotice error={error} />;
+  if (error && !call) {
+    return <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
   if (!call) return null;
 
   const { analysis } = call;
+  const failed = call.status === 'failed';
+  const heading = (
+    <h1 ref={headingRef} tabIndex={-1}>
+      {call.title}
+    </h1>
+  );
+  const actions = (
+    <div className="detail-actions">
+      <button type="button" onClick={handleReanalyse} disabled={busy}>
+        {busy ? 'Working…' : failed || !analysis ? 'Retry analysis' : 'Re-analyse'}
+      </button>
+      <button
+        type="button"
+        className="danger"
+        onClick={handleDelete}
+        disabled={busy}
+      >
+        Delete
+      </button>
+    </div>
+  );
 
-  if (call.status === 'failed') {
+  if (failed || !analysis) {
     return (
       <div className="detail">
-        <h1>{call.title}</h1>
-        <div className="notice notice-critical" role="alert">
-          <strong>Analysis failed.</strong> {call.error ?? 'Unknown error.'}
-          <p>
-            The original transcript is still stored. Fix the source and
-            re-analyse, or delete the call.
-          </p>
-          <button type="button" onClick={handleReanalyse} disabled={busy}>
-            Retry analysis
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!analysis) {
-    return (
-      <div className="detail">
-        <h1>{call.title}</h1>
-        <p className="muted">This call has not been analysed yet.</p>
+        {heading}
+        {/* A retry that fails for the stored reason has nothing to add to it. */}
+        {error && error.message !== call.error && <ErrorNotice error={error} />}
+        {failed ? (
+          <div className="notice notice-critical" role="alert">
+            <strong>Analysis failed.</strong> {call.error ?? 'Unknown error.'}
+            <p>
+              A retry runs the same stored transcript again. If the transcript
+              itself is wrong, upload a corrected file and delete this call.
+            </p>
+            {actions}
+          </div>
+        ) : (
+          <div className="notice notice-warning">
+            <strong>Not analysed yet.</strong>
+            <p>
+              If this does not change, the server stopped during the analysis.
+              Retry it, or delete the call.
+            </p>
+            {actions}
+          </div>
+        )}
       </div>
     );
   }
 
   const unaddressed = analysis.objections.filter((o) => !o.addressed);
+
+  // Seconds when the transcript is timed, words otherwise, and nothing when the
+  // call could not be split into two sides. Two zeros mean the same thing in
+  // analyses stored before `roles_uncertain` existed.
+  const { dynamics, talk_metrics: talk } = analysis;
+  const timeRatio = dynamics.rep_talk_time_ratio;
+  const splitKnown =
+    !talk.roles_uncertain && talk.rep_talk_ratio + talk.prospect_talk_ratio > 0;
+  const talkBasis =
+    timeRatio !== null ? 'of airtime' : splitKnown ? 'of words' : 'sides not known';
 
   return (
     <article className="detail">
@@ -160,7 +208,7 @@ export function CallDetailView({
 
       <header className="detail-header">
         <div>
-          <h1>{call.title}</h1>
+          {heading}
           <p className="detail-meta">
             <BandBadge band={analysis.lead_score.band} score={analysis.lead_score.score} />
             <span>{OUTCOME_LABEL[analysis.outcome.label]}</span>
@@ -169,19 +217,7 @@ export function CallDetailView({
             {call.owner && <span>Owner: {call.owner}</span>}
           </p>
         </div>
-        <div className="detail-actions">
-          <button type="button" onClick={handleReanalyse} disabled={busy}>
-            {busy ? 'Working…' : 'Re-analyse'}
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={handleDelete}
-            disabled={busy}
-          >
-            Delete
-          </button>
-        </div>
+        {actions}
       </header>
 
       {analysis.metadata.warnings.length > 0 && (
@@ -261,7 +297,9 @@ export function CallDetailView({
         </header>
         <dl className="stat-grid">
           <div>
-            <dt>Prospect sentiment</dt>
+            <dt>
+              {analysis.sentiment.prospect === null ? 'Sentiment, all speakers' : 'Prospect sentiment'}
+            </dt>
             <dd>
               {sentimentLabel(analysis.sentiment.prospect ?? analysis.sentiment.overall)}
               <span className="muted">
@@ -281,31 +319,22 @@ export function CallDetailView({
             </dd>
           </div>
           <div>
-            <dt>
-              {analysis.dynamics.available ? 'Talk time (rep)' : 'Talk ratio (rep)'}
-            </dt>
+            <dt>{timeRatio !== null ? 'Talk time (rep)' : 'Talk ratio (rep)'}</dt>
             <dd>
-              {formatPercent(
-                analysis.dynamics.available
-                  ? analysis.dynamics.rep_talk_time_ratio
-                  : analysis.talk_metrics.rep_talk_ratio,
-              )}
-              <span className="muted small">
-                {' '}
-                {analysis.dynamics.available ? 'of airtime' : 'of words'}
-              </span>
+              {formatPercent(timeRatio ?? (splitKnown ? talk.rep_talk_ratio : null))}
+              <span className="muted small"> {talkBasis}</span>
             </dd>
           </div>
           <div>
             <dt>Rep questions</dt>
-            <dd>{analysis.talk_metrics.question_count_rep}</dd>
+            <dd>{splitKnown || talk.question_count_rep > 0 ? talk.question_count_rep : '—'}</dd>
           </div>
         </dl>
 
         <SentimentTimeline points={analysis.sentiment.timeline} />
       </section>
 
-      <ConversationDynamics dynamics={analysis.dynamics} />
+      <ConversationDynamics dynamics={dynamics} />
 
       {analysis.summary.key_quotes.length > 0 && (
         <section className="panel" aria-labelledby="quotes-heading">
@@ -342,7 +371,8 @@ export function CallDetailView({
             </h2>
           </header>
           {showTranscript && (
-            <ol className="transcript">
+            /* Focusable because it scrolls, or a keyboard cannot reach the end. */
+            <ol className="transcript" tabIndex={0} aria-label="Full transcript">
               {call.transcript.segments.map((segment) => (
                 <li key={segment.index} className={`turn role-${segment.role}`}>
                   <span className="turn-speaker">{segment.speaker}</span>

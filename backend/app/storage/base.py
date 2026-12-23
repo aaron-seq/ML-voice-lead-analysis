@@ -11,7 +11,12 @@ The local backend is the default so a fresh clone runs with no cloud account
 
 from __future__ import annotations
 
+import logging
 from typing import Protocol, runtime_checkable
+
+from app.core.errors import StorageError
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -35,6 +40,16 @@ class BlobStore(Protocol):
     async def health(self) -> tuple[bool, str]:
         """Return ``(ok, detail)`` for the health endpoint."""
         ...
+
+
+def storage_failure(operation: str, exc: Exception, key: str) -> StorageError:
+    """Log what the backend said; return an error that is safe to send a client.
+
+    The original text names server paths, buckets and AWS principals, and the
+    API puts a ``StorageError`` message in the response body.
+    """
+    logger.error("Storage %s failed for %s: %s", operation, key, exc)
+    return StorageError(f"Storage {operation} failed", key=key)
 
 
 def build_store(settings) -> BlobStore:

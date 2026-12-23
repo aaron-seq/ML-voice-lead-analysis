@@ -68,7 +68,7 @@ In rough order of expected value:
 4. **Threshold tuning.** The model's decision boundary is at 0.5; on a
    recall-preferring domain it should not be.
 
-Option 1 is Phase 1 of [ROADMAP.md](ROADMAP.md), and it is the same labelled
+Option 1 heads the [roadmap](ROADMAP.md), and it is the same labelled
 data the lead-score rubric needs for calibration.
 
 ## The evaluation sets

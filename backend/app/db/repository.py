@@ -8,12 +8,16 @@ the storage engine can change without touching the API.
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, case, delete, func, select
+from anyio import to_thread
+from sqlalchemy import Select, Text, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.errors import NotFoundError
 from app.db.models import AuditEvent, CallRecord
@@ -91,6 +95,24 @@ class CallRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def commit(self) -> None:
+        """Make this request's writes permanent, audit events included.
+
+        Writers call this themselves. The session dependency also commits, but
+        only after the response has been sent, so relying on it would report
+        success for a write that can still fail.
+        """
+        await self._session.commit()
+
+    async def rollback(self) -> None:
+        await self._session.rollback()
+
+    async def _flush(self, call_id: str) -> None:
+        try:
+            await self._session.flush()
+        except StaleDataError as exc:  # Deleted since this request read it.
+            raise NotFoundError(f"Call '{call_id}' not found", call_id=call_id) from exc
+
     # -- mapping ----------------------------------------------------------
 
     @staticmethod
@@ -132,7 +154,6 @@ class CallRepository:
         call_id: str,
         title: str,
         source_format: str,
-        source_uri: str | None = None,
         owner: str | None = None,
         tags: list[str] | None = None,
     ) -> Call:
@@ -140,7 +161,6 @@ class CallRepository:
             id=call_id,
             title=title,
             source_format=source_format,
-            source_uri=source_uri,
             owner=owner,
             tags=tags or [],
             status=AnalysisStatus.PENDING.value,
@@ -148,6 +168,11 @@ class CallRepository:
         self._session.add(record)
         await self._session.flush()
         return self._to_domain(record)
+
+    async def set_source_uri(self, call_id: str, source_uri: str) -> None:
+        record = await self._require(call_id)
+        record.source_uri = source_uri
+        await self._flush(call_id)
 
     async def attach_analysis(
         self,
@@ -173,7 +198,7 @@ class CallRepository:
         record.word_count = word_count
         record.engine_version = analysis.metadata.engine_version
         record.updated_at = utcnow()
-        await self._session.flush()
+        await self._flush(call_id)
         return self._to_domain(record)
 
     async def mark_status(
@@ -181,22 +206,13 @@ class CallRepository:
         call_id: str,
         status: AnalysisStatus,
         error: str | None = None,
-        commit: bool = False,
     ) -> None:
-        """Update a call's processing status.
-
-        ``commit`` exists for the failure path. The request-scoped session
-        rolls back when an exception propagates, which would erase the very
-        record that tells the user why their upload was rejected -- so the
-        failure state has to be committed before the exception is re-raised.
-        """
+        """Update a call's processing status."""
         record = await self._require(call_id)
         record.status = status.value
         record.error = error
         record.updated_at = utcnow()
-        await self._session.flush()
-        if commit:
-            await self._session.commit()
+        await self._flush(call_id)
 
     async def update_metadata(
         self,
@@ -213,18 +229,20 @@ class CallRepository:
         if tags is not None:
             record.tags = tags
         record.updated_at = utcnow()
-        await self._session.flush()
+        await self._flush(call_id)
         return self._to_domain(record)
 
     async def delete(self, call_id: str) -> None:
         record = await self._require(call_id)
         await self._session.delete(record)
-        await self._session.flush()
+        await self._flush(call_id)
 
     # -- reads ------------------------------------------------------------
 
     async def _require(self, call_id: str) -> CallRecord:
-        record = await self._session.get(CallRecord, call_id)
+        # Always re-read: another request may have edited or deleted the call
+        # since this session last saw it, for one while it was being analysed.
+        record = await self._session.get(CallRecord, call_id, populate_existing=True)
         if record is None:
             raise NotFoundError(f"Call '{call_id}' not found", call_id=call_id)
         return record
@@ -238,8 +256,11 @@ class CallRepository:
     def _apply_filters(self, stmt: Select, filters: CallFilter) -> Select:
         if filters.search:
             # ILIKE is Postgres-only; lower() works on both supported dialects.
-            pattern = f"%{filters.search.lower()}%"
-            stmt = stmt.where(func.lower(CallRecord.title).like(pattern))
+            stmt = stmt.where(
+                func.lower(CallRecord.title).contains(
+                    filters.search.lower(), autoescape=True
+                )
+            )
         if filters.bands:
             stmt = stmt.where(CallRecord.lead_band.in_([b.value for b in filters.bands]))
         if filters.statuses:
@@ -290,6 +311,10 @@ class CallRepository:
 
         column = SORTABLE.get(sort_by, CallRecord.created_at)
         order = column.desc() if sort_desc else column.asc()
+        if column.expression.nullable:
+            # Failed calls have no score: last on both databases, which disagree
+            # by default. Not for other columns, where it would rule out the index.
+            order = order.nulls_last()
 
         stmt = self._apply_filters(select(CallRecord), filters)
         # Tie-break on id so pagination is stable when the sort column has
@@ -297,6 +322,9 @@ class CallRepository:
         stmt = stmt.order_by(order, CallRecord.id).limit(page_size).offset(
             (page - 1) * page_size
         )
+
+        if not include_analysis:
+            stmt = stmt.options(defer(CallRecord.analysis_json, raiseload=True))
 
         records = (await self._session.execute(stmt)).scalars().all()
         return Page(
@@ -318,10 +346,25 @@ class CallRepository:
         truncated one and say so, rather than silently returning a short export.
         """
         limit = EXPORT_MAX_ROWS if limit is None else limit
-        stmt = self._apply_filters(select(CallRecord), filters or CallFilter())
+        # As text, or the driver would decode every analysis on the event loop.
+        analysis = cast(CallRecord.analysis_json, Text)
+        stmt = self._apply_filters(select(CallRecord, analysis), filters or CallFilter())
         stmt = stmt.order_by(CallRecord.created_at.desc()).limit(limit + 1)
-        records = (await self._session.execute(stmt)).scalars().all()
-        return [self._to_domain(r, include_analysis=True) for r in records]
+        stmt = stmt.options(defer(CallRecord.analysis_json, raiseload=True))
+        rows = (await self._session.execute(stmt)).all()
+
+        def to_calls() -> list[Call]:
+            calls = []
+            for record, analysis_json in rows:
+                call = self._to_domain(record, include_analysis=False)
+                with suppress(ValueError):  # Tolerated, as in _to_domain.
+                    call.analysis = CallAnalysis.model_validate_json(analysis_json)
+                calls.append(call)
+            return calls
+
+        # Seconds of work for thousands of calls. Everything it reads is loaded,
+        # so the thread does not use the session.
+        return await to_thread.run_sync(to_calls)
 
     # -- analytics --------------------------------------------------------
 
@@ -491,9 +534,3 @@ class AuditRepository:
     async def recent(self, limit: int = 100) -> list[AuditEvent]:
         stmt = select(AuditEvent).order_by(AuditEvent.at.desc()).limit(limit)
         return list((await self._session.execute(stmt)).scalars().all())
-
-    async def purge_before(self, cutoff: datetime) -> int:
-        result = await self._session.execute(
-            delete(AuditEvent).where(AuditEvent.at < cutoff)
-        )
-        return int(getattr(result, 'rowcount', 0) or 0)

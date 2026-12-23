@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -23,6 +23,16 @@ from app.domain.models import Transcript
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--update-golden",
+        action="store_true",
+        default=False,
+        help="Rewrite tests/golden/expected.json from the current engine. Refuses "
+        "if pinned scores moved without an ENGINE_VERSION bump.",
+    )
+
 # When set, the suite runs against this database instead of a per-test SQLite
 # file. The `Backend (PostgreSQL)` CI job sets it.
 #
@@ -33,13 +43,6 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # twice. A green job asserting something it never exercised is worse than no
 # job, which is the same defect as the config settings nothing read (ADR 0005).
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-
-
-@pytest.fixture(scope="session")
-def event_loop() -> Iterator[asyncio.AbstractEventLoop]:
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
 
 
 @pytest.fixture
@@ -153,20 +156,6 @@ def auth_client(settings: Settings) -> Iterator[TestClient]:
     session_module._engine = None
     session_module._sessionmaker = None
     get_settings.cache_clear()
-
-
-@pytest.fixture
-async def db_session(settings: Settings) -> AsyncIterator:
-    """A bare database session for repository-level tests."""
-    session_module._engine = None
-    session_module._sessionmaker = None
-    session_module.init_engine(settings.database_url)
-    await session_module.create_schema()
-
-    async with session_module.session_scope() as session:
-        yield session
-
-    await session_module.dispose_engine()
 
 
 # -- Sample transcripts ---------------------------------------------------

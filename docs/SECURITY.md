@@ -2,51 +2,42 @@
 
 ## What is protected
 
-| Control | Implementation |
+| Control | How |
 |---|---|
-| Authentication | Static API keys, SHA-256 hashed in memory, compared with `hmac.compare_digest` |
+| Authentication | Static API keys, hashed in memory and compared in constant time |
 | Authorisation | Three ordered roles: viewer < analyst < admin |
-| Rate limiting | Per-principal sliding window, 120 req/min default |
-| Input validation | Pydantic on every request; upload size capped by reading the stream, not trusting `Content-Length` |
-| SQL injection | Parameterised queries throughout; `sort_by` restricted to an allowlist |
-| Path traversal | Blob keys are derived server-side from validated call IDs, regex-restricted, and re-checked against the storage root after resolution |
-| Transport headers | CSP, `X-Frame-Options: DENY`, nosniff, referrer policy; HSTS in staging/production |
-| CORS | Explicit origin list; `*` rejected in production; credentials disabled (auth is a header, not a cookie) |
-| Secrets | AWS credentials only from the provider chain, never from settings. Keys never logged; `ApiKeyRegistry.__repr__` redacts |
-| Error handling | Internal exception messages never reach clients; correlated by request ID in logs |
-| Audit | Ingest, re-analyse, delete and export recorded with principal, timestamp and detail |
-| Dependency scanning | `pip-audit` and `npm audit` run in CI and fail the build on a new advisory |
-| Static analysis | `bandit` runs in CI over the backend |
+| Rate limiting | 120 requests a minute per key, over a rolling window, when authentication is on |
+| Input | The key is checked before a request body is read; bodies are bounded; every field is validated |
+| SQL injection | Parameterised queries; sorting is restricted to a list of columns |
+| Path traversal | Blob keys are made on the server from the call id and checked against the storage root |
+| Browser | CSP, `X-Frame-Options`, nosniff and referrer policy, HSTS in production; an explicit list of origins, with `*` refused in production |
+| Spreadsheets | The CSV export marks text that would run as a formula |
+| Secrets | AWS credentials come only from the provider chain. API keys are never logged |
+| Errors | Internal messages go to the log with a request id, never to a client |
+| Audit | Ingest and re-analysis (failed ones too), edit, delete and export, with who and when |
+| Dependencies | `pip-audit`, `npm audit` and `bandit` fail the build |
 
 ## What is not
 
-Be clear-eyed about this before deploying.
+Read this before deploying.
 
-- **Static API keys are not user identity.** There is no login, no session, no
-  per-user attribution beyond the key prefix, and no rotation workflow.
-  Adequate for one team behind a VPN; not for a multi-tenant deployment.
-  SSO/OIDC is Phase 4 on the [roadmap](ROADMAP.md).
-- **No encryption at rest** beyond what your database and object store provide.
-  S3 writes use SSE-S3; SQLite files are not encrypted.
-- **Rate limiting is per process.** With N workers the effective limit is N×.
-  A shared Redis limiter is on the roadmap.
-- **No PII detection or redaction.** Transcripts are stored as supplied. If your
-  calls contain card numbers or health information, that data lands in your
-  database unmodified.
-- **No retention policy.** Nothing is deleted automatically.
-- **`/metrics` and the health endpoints are unauthenticated.** They expose
-  counters and latencies only — no transcript content, no customer data, no
-  configuration. Restrict them at the ingress if your scrape target is not on a
-  trusted network.
-- **One unfixable-by-upgrade advisory may remain in the frontend tree at any
-  time.** `npm audit` runs in CI; when an advisory has no forward fix, it is
-  recorded here rather than suppressed silently. As of the last audit the
-  frontend tree is clean (four libvips CVEs in `sharp` were resolved by an
-  `overrides` pin to `^0.35.3`, since Next pulls a vulnerable 0.34.x and the
-  dashboard uses no `next/image`).
-- **`NEXT_PUBLIC_API_KEY` is visible to anyone using the dashboard**, because
-  Next.js compiles it into the client bundle. Use a viewer/analyst key, never an
-  admin key, or front the dashboard with your own auth proxy.
+- **An API key is not a person.** There is no login and no rotation workflow. That
+  is adequate for one team behind a VPN, not for several customers.
+- **The dashboard's key is public to its users.** Next.js compiles
+  `NEXT_PUBLIC_API_KEY` into the page. Use a viewer or analyst key, never an admin
+  key, or put your own login in front.
+- **Rate limits are per process by default**, so N workers allow N times the limit.
+  `RATE_LIMIT_BACKEND=postgres`
+  [shares one](adr/0007-shared-rate-limit-in-postgresql.md).
+- **Failed logins are not throttled.** Generated keys have 256 random bits, so
+  guessing one is not practical.
+- **Nothing is redacted.** A card number read out on a call is stored as it is.
+- **Nothing expires.** Calls stay until an admin deletes them.
+- **Encryption at rest is your database's and object store's job.** S3 writes ask
+  for SSE-S3. SQLite files are not encrypted.
+- **`/metrics` and the health endpoints need no key.** They show counters,
+  latencies, the version and whether each dependency is up. Restrict them at your
+  proxy if that matters to you.
 
 ## Production checklist
 

@@ -36,7 +36,7 @@ A fresh clone works offline.
 
 **Cost.** Objection/signal/risk frequency queries read analysis JSON in Python
 and will degrade past roughly 10k calls. Documented in `docs/API.md`; the fix
-(a normalised signals table) is roadmap Phase 4 rather than speculative work
+(a normalised signals table) is on the roadmap rather than speculative work
 now.
 
 **Cost.** Two stores to back up.

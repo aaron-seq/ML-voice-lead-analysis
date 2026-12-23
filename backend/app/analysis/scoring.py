@@ -98,12 +98,17 @@ def score_lead(
     talk: TalkMetrics,
     outcome_is_rejection: bool = False,
     dynamics: ConversationDynamics | None = None,
+    standing_objections: list[Objection] | None = None,
 ) -> LeadScore:
     """Compute the lead score with a full audit trail.
 
     ``dynamics`` is optional so a caller with only a transcript still gets a
     score; when it is present and timed, talk balance is measured in seconds
     rather than words.
+
+    ``standing_objections`` are the ones the prospect did not get past before
+    agreeing a day, and only those can disqualify. Defaults to all of them. The
+    penalties always use the full list.
     """
     by_type = {s.type: s for s in signals}
     dynamics = dynamics or ConversationDynamics()
@@ -136,7 +141,9 @@ def score_lead(
     score = max(0.0, min(100.0, positive - penalty_total))
 
     band = _band(score)
-    if outcome_is_rejection or _has_hard_disqualifier(objections):
+    if standing_objections is None:
+        standing_objections = objections
+    if outcome_is_rejection or _has_hard_disqualifier(standing_objections):
         band = LeadBand.DISQUALIFIED
 
     return LeadScore(
@@ -220,7 +227,8 @@ def _sentiment_component(sentiment: SentimentAnalysis) -> tuple[float, str]:
     level = sentiment.prospect if sentiment.prospect is not None else sentiment.overall
     raw = (level + 1.0) / 2.0
     raw += sentiment.trend * 0.15
-    detail = f"Prospect sentiment {level:+.2f}, trend {sentiment.trend:+.2f}"
+    whose = "Prospect" if sentiment.prospect is not None else "Overall"
+    detail = f"{whose} sentiment {level:+.2f}, trend {sentiment.trend:+.2f}"
     return max(0.0, min(1.0, raw)), detail
 
 
@@ -277,11 +285,13 @@ def _detect_risks(
         risks.append(RiskFlag.COMPETITOR_INCUMBENT)
 
     # Only judge talk balance when roles were actually inferred.
-    if talk.prospect_talk_ratio > 0.0:
-        if talk.prospect_talk_ratio < 0.15:
-            risks.append(RiskFlag.LOW_ENGAGEMENT)
-        if _is_monologue(talk, dynamics):
-            risks.append(RiskFlag.REP_MONOLOGUE)
+    if 0.0 < talk.prospect_talk_ratio < 0.15:
+        risks.append(RiskFlag.LOW_ENGAGEMENT)
+    # A stretch by a known rep is measured even when the split is withheld.
+    if (talk.prospect_talk_ratio > 0.0 or talk.roles_uncertain) and _is_monologue(
+        talk, dynamics
+    ):
+        risks.append(RiskFlag.REP_MONOLOGUE)
 
     if sentiment.trend < -0.25:
         risks.append(RiskFlag.NEGATIVE_SENTIMENT_TREND)
@@ -296,7 +306,7 @@ _RISK_DETAIL: dict[RiskFlag, str] = {
     RiskFlag.COMPETITOR_INCUMBENT: "An incumbent competitor is in place",
     RiskFlag.LOW_ENGAGEMENT: "Prospect contributed very little to the conversation",
     RiskFlag.REP_MONOLOGUE: "Rep delivered an extended monologue",
-    RiskFlag.NEGATIVE_SENTIMENT_TREND: "Prospect sentiment declined over the call",
+    RiskFlag.NEGATIVE_SENTIMENT_TREND: "Sentiment declined over the call",
 }
 
 
@@ -345,7 +355,7 @@ def _rationale(
     """Plain-English drivers, highest absolute impact first."""
     lines: list[str] = []
     if band is LeadBand.DISQUALIFIED:
-        lines.append("Disqualified: the prospect rejected the offering on this call.")
+        lines.append("Disqualified: the deal was turned down on this call.")
 
     ranked = sorted(components, key=lambda c: c.contribution, reverse=True)
     for component in ranked[:3]:

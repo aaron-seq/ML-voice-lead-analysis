@@ -1,0 +1,3 @@
+# Optional: S3 blob storage (STORAGE_BACKEND=s3).
+-r requirements.txt
+boto3==1.45.7

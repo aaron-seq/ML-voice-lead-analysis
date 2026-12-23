@@ -2,23 +2,6 @@
 
 import type { ActionPriority, CallOutcomeLabel, LeadBand } from './types';
 
-/**
- * Lead bands are an ordinal tier, so they use one hue stepped light-to-dark
- * rather than four unrelated colours. Both ramps were checked with the
- * data-viz palette validator (monotone lightness, adjacent ΔL ≥ 0.06, light
- * end clears the surface). The dark ramp is a separate selection, not an
- * inversion: on a dark surface the *brighter* step reads as most prominent.
- *
- * Colour never carries the meaning alone — every band is rendered with its
- * label beside the swatch.
- */
-export const BAND_COLOR: Record<LeadBand, { light: string; dark: string }> = {
-  hot: { light: '#1c5cab', dark: '#cde2fb' },
-  warm: { light: '#2a78d6', dark: '#9ec5f4' },
-  cold: { light: '#5598e7', dark: '#5598e7' },
-  disqualified: { light: '#86b6ef', dark: '#256abf' },
-};
-
 export const BAND_LABEL: Record<LeadBand, string> = {
   hot: 'Hot',
   warm: 'Warm',

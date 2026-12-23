@@ -8,16 +8,25 @@ attribution is the main thing separating this from keyword counting.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 
 from app.analysis.lexicons import (
     NEGATION_WINDOW,
     NEGATORS,
     OBJECTION_PHRASES,
     OBJECTION_PLAYBOOK,
+    OUTCOME_PHRASES,
     SIGNAL_PHRASES,
 )
-from app.analysis.text import PhraseMatch, PhraseMatcher, tokenize, truncate_quote
+from app.analysis.text import (
+    PhraseMatch,
+    PhraseMatcher,
+    find_words,
+    quote_around,
+    tokens_of,
+)
 from app.domain.models import (
     Evidence,
     Objection,
@@ -53,6 +62,16 @@ _SIGNAL_MATCHER = PhraseMatcher([
     for phrase, weight in entries
 ])
 
+# A booked meeting is an agreed next step, so a call cannot be "meeting booked" and
+# "no next step" at once. "That works" and "let's do that" are left out: on their own
+# they may be about anything. Matched apart from the signals above, because "Thursday
+# works" is a next step and still mentions a date.
+_BOOKING_MATCHER = PhraseMatcher([
+    (phrase, weight, SignalType.NEXT_STEP)
+    for phrase, weight in OUTCOME_PHRASES["meeting_booked"]
+    if weight >= 0.8
+])
+
 _OBJECTION_MATCHER = PhraseMatcher([
     (phrase, weight, category)
     for category, entries in OBJECTION_PHRASES.items()
@@ -73,25 +92,119 @@ _SIGNAL_LABELS: dict[SignalType, str] = {
 }
 
 
-def _is_negated(tokens: list[str], match_start: int) -> bool:
+# Punctuation between two words. Hyphens inside a compound do not count.
+_PUNCTUATION_RE = re.compile(r"[^\w\s'-]|\s-+\s")
+
+# Where one statement ends and the next begins: the end of a sentence, or a comma
+# with the matched phrase starting a clause of its own ("no problem, we have
+# budget"). "..." is a hesitation, and other commas are too weak a sign: "it's
+# not, you know, my decision" is still a denial.
+_STATEMENT_END_RE = re.compile(
+    r"(?<!\.)[.!?;:](?=[\"')\u201d]?\s)|,\s+(?:i|we)(?:'[a-z]+)?$"
+)
+
+# Subjects of a new clause. After "no" they show it was an answer, even without
+# punctuation: "no we have budget". "it" needs a verb too, because of "no IT budget".
+_SUBJECTS: frozenset[str] = frozenset({
+    "i", "im", "ive", "ill", "id", "we", "were", "weve", "well", "you", "youre",
+    "they", "theyre", "he", "she", "its", "that", "thats", "this", "there",
+    "theres", "the", "my", "our",
+})
+_IT_VERBS: frozenset[str] = frozenset({
+    "is", "isnt", "was", "wasnt", "does", "doesnt", "costs", "sounds", "looks",
+})
+_NO_IDIOMS: frozenset[str] = frozenset({"problem", "problems", "worries", "doubt"})
+
+# Objections that a negator turns into their opposite: "not too expensive". The
+# rest keep their meaning or are strengthened by one, as in "we don't have the
+# bandwidth" or "not until after the summer".
+_DENIABLE_OBJECTIONS: frozenset[str] = frozenset({
+    "too expensive", "out of our budget", "price is high", "bit pricey",
+    "costs too much", "budget is tight", "budget constraints", "hard to justify",
+    "too busy", "already have", "security concerns", "startup risk",
+    "too complicated", "steep learning curve", "hard to implement", "disruptive",
+    "happy with our current", "locked into", "under contract",
+})
+_OPINION_VERBS: frozenset[str] = frozenset({
+    "think", "believe", "feel", "find", "say", "saying",
+})
+
+
+def _negators_before(
+    words: list[re.Match[str]],
+    tokens: list[str],
+    start: int,
+    boundary: re.Pattern[str],
+) -> Iterator[int]:
+    """Positions of the negators whose reach includes the match at ``start``.
+
+    Only tokens strictly before the match are inspected, so objection phrases
+    that legitimately contain a negator ("can't afford", "not interested") are
+    unaffected. A negator stops at ``boundary``.
+    """
+    for i in range(max(0, start - NEGATION_WINDOW), start):
+        if tokens[i] not in NEGATORS or _is_answer(words, tokens, i):
+            continue
+        text = words[i].string
+        if not boundary.search(text, words[i].end(), words[start].end()):
+            yield i
+
+
+def _is_answer(words: list[re.Match[str]], tokens: list[str], i: int) -> bool:
+    """True for a "no" that answers a question instead of negating what follows."""
+    if tokens[i] != "no":
+        return False
+    if tokens[i + 1] in _SUBJECTS or tokens[i + 1] in _NO_IDIOMS:
+        return True
+    if tokens[i + 1] == "it" and not _IT_VERBS.isdisjoint(tokens[i + 2:i + 3]):
+        return True
+
+    def separated(left: int) -> bool:
+        text = words[left].string
+        return bool(
+            _PUNCTUATION_RE.search(text, words[left].end(), words[left + 1].start())
+        )
+
+    return separated(i) and (i == 0 or separated(i - 1))
+
+
+def _is_negated(
+    words: list[re.Match[str]], tokens: list[str], match_start: int
+) -> bool:
     """True when a negator precedes the match and flips its meaning.
 
     Without this, "it's not entirely my decision" fires the AUTHORITY phrase
     "my decision" and *adds* qualification points to a call where the prospect
-    just told you they cannot buy. Only tokens strictly before the match are
-    inspected, so objection phrases that legitimately contain a negator
-    ("can't afford", "not interested") are unaffected.
+    just told you they cannot buy.
     """
-    window = tokens[max(0, match_start - NEGATION_WINDOW):match_start]
-    return any(token in NEGATORS for token in window)
+    return bool(list(_negators_before(words, tokens, match_start, _STATEMENT_END_RE)))
+
+
+def _is_denied(
+    words: list[re.Match[str]], tokens: list[str], match: PhraseMatch
+) -> bool:
+    """True when the prospect says an objection does *not* apply.
+
+    Stricter than ``_is_negated``, because a missed objection is the costlier
+    mistake here: any punctuation ends the denial, and so does a new clause
+    ("not really it's too expensive") unless an opinion verb introduces it
+    ("I don't think it's too expensive").
+    """
+    if match.phrase not in _DENIABLE_OBJECTIONS:
+        return False
+    return any(
+        tokens[i + 1] in _OPINION_VERBS
+        or _SUBJECTS.isdisjoint(tokens[i + 1:match.start])
+        for i in _negators_before(words, tokens, match.start, _PUNCTUATION_RE)
+    )
 
 
 def _evidence_for(
-    segment: TranscriptSegment, match: PhraseMatch, quote_source: str
+    segment: TranscriptSegment, words: list[re.Match[str]], match: PhraseMatch
 ) -> Evidence:
     return Evidence(
         segment_index=segment.index,
-        quote=truncate_quote(quote_source),
+        quote=quote_around(segment.text, words, match),
         speaker=segment.speaker,
         role=segment.role,
         start_s=segment.start_s,
@@ -110,13 +223,23 @@ def detect_signals(transcript: Transcript) -> list[Signal]:
 
     for seg in transcript.segments:
         role_weight = _ROLE_WEIGHT[seg.role]
-        tokens = tokenize(seg.text)
-        for match in _SIGNAL_MATCHER.find(tokens):
-            if _is_negated(tokens, match.start):
+        words = find_words(seg.text)
+        tokens = tokens_of(words)
+        matches = _SIGNAL_MATCHER.find(tokens)
+        next_step = {
+            position for match in matches if match.key is SignalType.NEXT_STEP
+            for position in range(match.start, match.end)
+        }
+        matches += [
+            match for match in _BOOKING_MATCHER.find(tokens)
+            if next_step.isdisjoint(range(match.start, match.end))
+        ]
+        for match in matches:
+            if _is_negated(words, tokens, match.start):
                 continue
             signal_type: SignalType = match.key  # type: ignore[assignment]
             strength = match.weight * role_weight
-            hits[signal_type].append((strength, _evidence_for(seg, match, seg.text)))
+            hits[signal_type].append((strength, _evidence_for(seg, words, match)))
 
     signals: list[Signal] = []
     for signal_type, entries in hits.items():
@@ -137,23 +260,37 @@ def detect_signals(transcript: Transcript) -> list[Signal]:
     return signals
 
 
-def detect_objections(transcript: Transcript) -> list[Objection]:
+def detect_objections(
+    transcript: Transcript, settled: Mapping[str, tuple[int, int]] | None = None
+) -> list[Objection]:
     """Extract prospect objections with playbook guidance.
 
     Also marks whether the rep visibly responded. An unaddressed objection is
     the single most actionable thing a call review can surface, so it is
     tracked explicitly rather than left for the reader to notice.
+
+    ``settled`` maps a speaker to a (segment, token) position; what they raised
+    before it is ignored. Filtering here rather than on the result matters: the
+    reported evidence is truncated to the strongest matches, so it cannot say
+    when an objection was last raised.
     """
+    settled = settled or {}
     hits: dict[ObjectionCategory, list[tuple[float, Evidence, int]]] = defaultdict(list)
 
     for seg in transcript.segments:
         role_weight = _OBJECTION_ROLE_WEIGHT[seg.role]
-        tokens = tokenize(seg.text)
+        words = find_words(seg.text)
+        tokens = tokens_of(words)
+        settled_at = settled.get(seg.speaker.lower(), (-1, -1))
         for match in _OBJECTION_MATCHER.find(tokens):
+            if (seg.index, match.start) < settled_at or _is_denied(
+                words, tokens, match
+            ):
+                continue
             category: ObjectionCategory = match.key  # type: ignore[assignment]
             severity = match.weight * role_weight
             hits[category].append(
-                (severity, _evidence_for(seg, match, seg.text), seg.index)
+                (severity, _evidence_for(seg, words, match), seg.index)
             )
 
     objections: list[Objection] = []

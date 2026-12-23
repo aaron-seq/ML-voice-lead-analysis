@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.engine import AnalysisEngine
@@ -28,7 +29,9 @@ def get_app_settings(request: Request) -> Settings:
 
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# "function" ends the session before the response is sent, so that a commit that
+# fails is reported instead of following a success.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 
 async def get_principal(
@@ -46,12 +49,10 @@ async def get_principal(
         return _record(request, ANONYMOUS_ADMIN)
 
     registry: ApiKeyRegistry = request.app.state.api_keys
-    principal = registry.resolve(x_api_key)
-
-    limiter = request.app.state.rate_limiter
-    limiter.check(principal.id)
-
-    return _record(request, principal)
+    # Recorded first, so the log says who was over the limit.
+    principal = _record(request, registry.resolve(x_api_key))
+    await request.app.state.rate_limiter.check(principal.id)
+    return principal
 
 
 def _record(request: Request, principal: Principal) -> Principal:
@@ -65,6 +66,24 @@ def _record(request: Request, principal: Principal) -> Principal:
     principal_var.set(principal.id)
     request.state.principal = principal.id
     return principal
+
+
+class KeyFirstRoute(APIRoute):
+    """Checks the API key before the request body is read.
+
+    FastAPI reads and parses the body before it runs a dependency, so a large
+    one would hold up other requests only for ``get_principal`` to refuse it.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def check_key_first(request: Request):
+            if get_app_settings(request).auth_enabled:
+                request.app.state.api_keys.resolve(request.headers.get("X-API-Key"))
+            return await handle(request)
+
+        return check_key_first
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]

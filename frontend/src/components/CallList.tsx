@@ -2,7 +2,7 @@
 
 /** Filterable call list — the working queue. */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ApiError, api } from '@/lib/api';
 import {
@@ -24,7 +24,7 @@ const BANDS: LeadBand[] = ['hot', 'warm', 'cold', 'disqualified'];
 interface Props {
   selectedId: string | null;
   onSelect: (id: string) => void;
-  /** Bumped by the parent after an upload to force a refetch. */
+  /** Bumped by the parent when a call was added, changed or deleted. */
   refreshToken?: number;
 }
 
@@ -35,32 +35,51 @@ export function CallList({ selectedId, onSelect, refreshToken = 0 }: Props) {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   // Debounce the search box so typing does not fire a request per keystroke.
   useEffect(() => {
     const timer = setTimeout(() => {
-      setFilters((f) => ({ ...f, search: search || undefined, page: 1 }));
+      const next = search || undefined;
+      // Unchanged on mount; resetting the page then would undo a quick "Next".
+      setFilters((f) => (f.search === next ? f : { ...f, search: next, page: 1 }));
     }, 250);
     return () => clearTimeout(timer);
   }, [search]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await api.listCalls(filters);
-      setRows(data.items);
-      setMeta(data.pagination);
-      setError(null);
-    } catch (err) {
-      setError(err as ApiError);
-    } finally {
-      setLoading(false);
-    }
-  }, [filters]);
-
   useEffect(() => {
-    void load();
-  }, [load, refreshToken]);
+    // Without this, a slow response to an earlier search could replace the
+    // results of the one now in the box.
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .listCalls(filters)
+      .then((data) => {
+        if (cancelled) return;
+        const lastPage = Math.max(1, data.pagination.total_pages);
+        if (data.pagination.page > lastPage) {
+          // The last call on this page was deleted.
+          setFilters((f) => ({ ...f, page: lastPage }));
+          return;
+        }
+        setRows(data.items);
+        setMeta(data.pagination);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // The rows on screen belong to the previous search or filter.
+        setRows([]);
+        setMeta(null);
+        setError(err as ApiError);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, refreshToken, attempt]);
 
   function toggleBand(band: LeadBand) {
     setFilters((f) => {
@@ -101,19 +120,28 @@ export function CallList({ selectedId, onSelect, refreshToken = 0 }: Props) {
         </div>
       </div>
 
-      {error && <ErrorNotice error={error} />}
+      {error && (
+        <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />
+      )}
       {loading && rows.length === 0 && <Spinner label="Loading calls…" />}
 
-      {!loading && rows.length === 0 && !error && (
-        <EmptyState title="No calls yet">
-          <p className="muted">
-            Upload a transcript to see it scored, or run{' '}
-            <code>python -m app.cli.main import ./transcripts</code>.
-          </p>
-        </EmptyState>
-      )}
+      {!loading &&
+        rows.length === 0 &&
+        !error &&
+        (filters.search || filters.band ? (
+          <EmptyState title="No matching calls">
+            <p className="muted">Try another search or clear the band filter.</p>
+          </EmptyState>
+        ) : (
+          <EmptyState title="No calls yet">
+            <p className="muted">
+              Upload a transcript to see it scored, or run{' '}
+              <code>python -m app.cli.main import ./transcripts</code>.
+            </p>
+          </EmptyState>
+        ))}
 
-      <ul className="rows">
+      <ul className="rows" aria-busy={loading}>
         {rows.map((row) => (
           <li key={row.id}>
             <button
@@ -145,7 +173,10 @@ export function CallList({ selectedId, onSelect, refreshToken = 0 }: Props) {
           <button
             type="button"
             disabled={!meta.has_previous}
-            onClick={() => setFilters((f) => ({ ...f, page: (f.page ?? 1) - 1 }))}
+            // A second click can land before the answer to the first one.
+            onClick={() =>
+              setFilters((f) => ({ ...f, page: Math.max(1, (f.page ?? 1) - 1) }))
+            }
           >
             Previous
           </button>

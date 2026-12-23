@@ -1,0 +1,155 @@
+{
+  "cases": {
+    "backend/tests/golden/cases/day-agreed-then-no-thank-you.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 33.4
+    },
+    "backend/tests/golden/cases/day-agreed-then-signed-elsewhere.txt": {
+      "band": "disqualified",
+      "outcome": "meeting_booked",
+      "score": 13.5
+    },
+    "backend/tests/golden/cases/declines-the-booked-day.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 79.8
+    },
+    "backend/tests/golden/cases/interested-in-the-core-only.txt": {
+      "band": "hot",
+      "outcome": "meeting_booked",
+      "score": 82.4
+    },
+    "backend/tests/golden/cases/just-above-warm.txt": {
+      "band": "warm",
+      "outcome": "information_requested",
+      "score": 49.2
+    },
+    "backend/tests/golden/cases/like-i-told-the-other-vendor.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/not-interested-dont-schedule.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/objection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 13.1
+    },
+    "backend/tests/golden/cases/opt-out-alone.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 44.2
+    },
+    "backend/tests/golden/cases/opt-out-then-day-agreed.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 61.3
+    },
+    "backend/tests/golden/cases/penalties-reach-the-cap.txt": {
+      "band": "cold",
+      "outcome": "no_clear_outcome",
+      "score": 1.2
+    },
+    "backend/tests/golden/cases/rejection-after-booking.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 13.9
+    },
+    "backend/tests/golden/cases/rejection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 38.5
+    },
+    "backend/tests/golden/cases/rejection-then-day-refused.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 17.1
+    },
+    "backend/tests/golden/cases/rep-does-all-the-talking.txt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 68.5
+    },
+    "backend/tests/golden/cases/rep-relays-rejection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 20.9
+    },
+    "backend/tests/golden/cases/second-prospect-agrees-a-day.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 21.4
+    },
+    "backend/tests/golden/cases/seller-declines-then-day-agreed.txt": {
+      "band": "disqualified",
+      "outcome": "not_a_fit",
+      "score": 38.5
+    },
+    "backend/tests/golden/cases/send-me-brush-off.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 8.5
+    },
+    "backend/tests/golden/cases/third-party-rejection-then-booking.txt": {
+      "band": "hot",
+      "outcome": "meeting_booked",
+      "score": 84.0
+    },
+    "backend/tests/golden/cases/three-speakers-labelled.vtt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 59.5
+    },
+    "backend/tests/golden/cases/three-speakers-unlabelled.vtt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 42.7
+    },
+    "backend/tests/golden/cases/told-incumbent-not-renewing.txt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 66.1
+    },
+    "backend/tests/golden/cases/vendor-declined-prospect.txt": {
+      "band": "cold",
+      "outcome": "no_clear_outcome",
+      "score": 2.8
+    },
+    "examples/transcripts/acme-pricing-pushback.txt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 59.3
+    },
+    "examples/transcripts/globex-gatekeeper.txt": {
+      "band": "cold",
+      "outcome": "gatekeeper_only",
+      "score": 0.0
+    },
+    "examples/transcripts/hooli-technical-eval.txt": {
+      "band": "warm",
+      "outcome": "information_requested",
+      "score": 71.2
+    },
+    "examples/transcripts/initech-not-interested.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "examples/transcripts/northwind-discovery.txt": {
+      "band": "hot",
+      "outcome": "meeting_booked",
+      "score": 74.6
+    },
+    "examples/transcripts/stark-timed-discovery.vtt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 64.6
+    }
+  },
+  "engine_version": "1.3.0"
+}

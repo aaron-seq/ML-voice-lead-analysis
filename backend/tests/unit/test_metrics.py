@@ -180,7 +180,8 @@ class TestMetricsEndpoint:
         client.get(f"/api/v1/calls/{call_id}")
 
         body = client.get("/metrics").text
-        assert "{call_id}" in body
+        # The exact label is documented, and queries depend on it.
+        assert 'route="/calls/{call_id}"' in body
         assert call_id not in body
 
     def test_analysis_metrics_reflect_real_work(self, client):

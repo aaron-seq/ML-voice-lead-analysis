@@ -1,0 +1,6 @@
+Rep: Hi Dana, this is Tom calling from Northwind, thanks for making the time.
+Prospect: We're struggling with manual reporting and we have budget for this. It's my decision.
+Rep: So you're not interested in the analytics add-on?
+Prospect: We are, just later. Our current tool doesn't fit the way we work any more.
+Rep: Would Tuesday work for a demo of the core product?
+Prospect: Tuesday works. Send me the proposal before then.

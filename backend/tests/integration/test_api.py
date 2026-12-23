@@ -6,6 +6,8 @@ Nothing is stubbed, so a passing run means the product actually works.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 
 import pytest
@@ -112,6 +114,23 @@ class TestCreateAndRead:
         )
         assert response.status_code == 400
         assert response.json()["code"] == "unsupported_format"
+
+    def test_a_number_too_long_for_json_gets_a_plain_answer(self, client):
+        transcript = '{"segments": [{"text": "hi", "end": ' + "9" * 5000 + "}]}"
+        response = client.post(
+            f"{API}/calls/analyse", json={"transcript": transcript}
+        )
+        assert response.status_code == 400
+        assert response.json()["message"] == (
+            "Content looks like JSON but failed to parse: a number is too long"
+        )
+
+    def test_where_a_transcript_is_stored_is_not_returned(self, client, settings):
+        """It is a path on the server, or the name of a bucket."""
+        created = create_call(client)
+        fetched = client.get(f"{API}/calls/{created['id']}?include_transcript=true")
+        assert "source_uri" not in created.keys() | fetched.json().keys()
+        assert str(settings.storage_local_path) not in fetched.text
 
     def test_failed_ingest_still_leaves_a_recoverable_record(self, client):
         """A rejected upload must not vanish — the user needs to see why."""
@@ -264,6 +283,76 @@ class TestExport:
         actions = [e["action"] for e in client.get(f"{API}/audit").json()]
         assert "export.csv" in actions
 
+    def test_the_audit_entry_says_what_was_exported(self, client):
+        client.get(
+            f"{API}/export/calls.csv",
+            params={
+                "band": "hot", "owner": "alice", "min_score": 70,
+                "created_after": "2026-01-01T00:00:00Z",
+            },
+        )
+        detail = client.get(f"{API}/audit").json()[0]["detail"]
+        assert detail["filtered_by_band"] == ["hot"]
+        assert detail["owner"] == "alice"
+        assert detail["min_score"] == 70
+        assert detail["created_after"] == "2026-01-01T00:00:00+00:00"
+
+    @pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r"])
+    def test_text_cells_cannot_become_formulas(self, client, prefix):
+        call_id = create_call(client, title="x", owner="x")["id"]
+        # PATCH stores the text as given, without the clean-up ingestion does.
+        value = f'{prefix}HYPERLINK("http://x.test","open")'
+        client.patch(f"{API}/calls/{call_id}", json={"title": value, "owner": value})
+
+        export = client.get(f"{API}/export/calls.csv").text
+        row = next(csv.DictReader(io.StringIO(export, newline="")))
+        assert row["title"] == f"'{value}"
+        assert row["owner"] == f"'{value}"
+
+    @pytest.mark.parametrize("title", [
+        "a;=1+1", "a,b;=1+1", "a\t=1+1", "a\n=1+1", "a;;-1+1", "=1;=2", 'a;"=1+1;b',
+    ])
+    def test_no_cell_is_a_formula_whatever_the_separator(self, client, title):
+        """Where the decimal sign is a comma, spreadsheets split at semicolons."""
+        call_id = create_call(client, title="x")["id"]
+        client.patch(f"{API}/calls/{call_id}", json={"title": title})
+        export = client.get(f"{API}/export/calls.csv").text
+        for separator in ",;\t":
+            rows = csv.reader(io.StringIO(export, newline=""), delimiter=separator)
+            assert not [c for row in rows for c in row if c.startswith(("=", "+", "-"))]
+
+    def test_numbers_and_ordinary_text_are_exported_unchanged(self, client):
+        call = create_call(client, REJECTION_CALL, "Acme - renewal", owner="al-ice")
+        assert call["sentiment"] < 0, "the point is a number with a leading minus"
+
+        export = client.get(f"{API}/export/calls.csv").text
+        row = next(csv.DictReader(io.StringIO(export)))
+        assert float(row["sentiment"]) == call["sentiment"]
+        assert row["title"] == "Acme - renewal"
+        assert row["owner"] == "al-ice"
+
+    def test_a_superseded_rejection_is_exported(self, client):
+        """A reviewer working from the CSV has to see why a call that contains
+        a rejection was scored as a booking."""
+        create_call(
+            client,
+            "Rep: Shall we compare notes?\n"
+            "Prospect: We're not interested.\n"
+            "Rep: Could I show you one thing?\n"
+            "Prospect: Fine, Tuesday works, send me the invite.\n",
+        )
+        row = next(csv.DictReader(io.StringIO(
+            client.get(f"{API}/export/calls.csv").text
+        )))
+        assert "not interested" in row["superseded_rejection"]
+
+    def test_a_browser_may_read_the_truncation_header(self, client):
+        response = client.get(
+            f"{API}/export/calls.csv", headers={"Origin": "http://localhost:3000"}
+        )
+        exposed = response.headers["Access-Control-Expose-Headers"]
+        assert "X-Export-Truncated" in exposed
+
     def test_export_is_bounded_and_says_when_it_truncates(self, client, monkeypatch):
         """Each row carries a 20-50 KB analysis blob, so an unlimited export
         would materialise the whole table in the worker. A truncated export has
@@ -373,3 +462,144 @@ class TestDatabaseUnderTest:
         fetched = client.get(f"{API}/calls/{created['id']}")
         assert fetched.status_code == 200
         assert fetched.json()["title"] == "dialect round trip"
+
+    def test_postgres_sessions_run_in_utc(self, settings):
+        """`date(created_at)` buckets the trend by the *session's* time zone.
+
+        On a server set to New York, a call made at 01:00 UTC was counted on
+        the previous day. CI runs its server in that zone on purpose, so this
+        fails there if the application stops asking for UTC.
+        """
+        import asyncio
+
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from app.db.session import _engine_kwargs
+
+        if "postgresql" not in settings.database_url:
+            pytest.skip("SQLite stores UTC wall time and has no session time zone")
+
+        async def session_timezone() -> str:
+            url = settings.database_url
+            engine = create_async_engine(url, **_engine_kwargs(url, echo=False))
+            async with engine.connect() as connection:
+                zone = await connection.scalar(text("SHOW timezone"))
+            await engine.dispose()
+            return zone
+
+        assert asyncio.run(session_timezone()) == "UTC"
+
+
+class TestTimestampsAreTimezoneAware:
+    """Issue #38: SQLite drops tzinfo, so timestamps came back naive.
+
+    Not cosmetic. The dashboard passes `created_at` to `new Date()`, and
+    JavaScript parses an ISO string without an offset as *local* time. On the
+    default SQLite backend a call created thirty seconds ago rendered as
+    "6h ago" in India and "just now" for four hours in New York; only UTC
+    users saw the truth. These run on both backends via TEST_DATABASE_URL.
+    """
+
+    @staticmethod
+    def _parse(value: str):
+        from datetime import datetime
+
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    def test_read_back_timestamps_carry_a_utc_offset(self, client):
+        created = create_call(client, title="tz round trip")
+        fetched = client.get(f"{API}/calls/{created['id']}").json()
+
+        for field in ("created_at", "updated_at"):
+            stamp = self._parse(fetched[field])
+            assert stamp.tzinfo is not None, f"{field} came back naive: {fetched[field]}"
+            assert stamp.utcoffset().total_seconds() == 0, f"{field} is not UTC"
+
+    def test_list_timestamps_carry_a_utc_offset(self, client):
+        create_call(client, title="tz list")
+        item = client.get(f"{API}/calls").json()["items"][0]
+        assert self._parse(item["created_at"]).tzinfo is not None
+
+    def test_filter_with_an_offset_compares_instants_not_wall_clocks(self, client):
+        """`created_after` in +05:30 must mean the same instant as in UTC.
+
+        Before the fix SQLite compared the stored UTC wall time against the
+        filter's *local* wall time, so a bound one minute before creation,
+        written in IST, sat five and a half hours in the future and excluded
+        the call it should have matched.
+        """
+        from datetime import timedelta, timezone
+
+        created = create_call(client, title="tz filter")
+        made = self._parse(created["created_at"])
+        ist = timezone(timedelta(hours=5, minutes=30))
+
+        just_before = (made - timedelta(minutes=1)).astimezone(ist).isoformat()
+        hour_after = (made + timedelta(hours=1)).astimezone(ist).isoformat()
+
+        included = client.get(f"{API}/calls", params={"created_after": just_before})
+        excluded = client.get(f"{API}/calls", params={"created_after": hour_after})
+
+        assert created["id"] in {c["id"] for c in included.json()["items"]}
+        assert created["id"] not in {c["id"] for c in excluded.json()["items"]}
+
+    @pytest.mark.parametrize(
+        ("bound", "value", "matches"),
+        [
+            ("created_after", "0001-01-01T00:00:00+05:30", 1),
+            ("created_before", "9999-12-31T23:59:59-05:00", 1),
+            ("created_before", "0001-01-01T00:00:00+05:30", 0),
+        ],
+    )
+    def test_open_ended_bounds_do_not_overflow(self, client, bound, value, matches):
+        """The usual "no limit" sentinels, whose UTC equivalent does not exist."""
+        create_call(client, title="tz sentinel")
+        response = client.get(f"{API}/calls", params={bound: value})
+        assert response.status_code == 200
+        assert response.json()["pagination"]["total_items"] == matches
+
+
+class TestListingIsTheSameOnBothDatabases:
+    def test_calls_without_a_score_come_last(self, client):
+        """PostgreSQL put failed calls above the best leads."""
+        client.post(f"{API}/calls", json={"title": "bad", "transcript": "[inaudible]"})
+        create_call(client, QUALIFIED_CALL, "good")
+        create_call(client, REJECTION_CALL, "poor")
+
+        def titles(descending: str) -> list[str]:
+            query = f"sort_by=lead_score&sort_desc={descending}"
+            return [c["title"] for c in client.get(f"{API}/calls?{query}").json()["items"]]
+
+        assert titles("true") == ["good", "poor", "bad"]
+        assert titles("false") == ["poor", "good", "bad"]
+
+    @pytest.mark.parametrize("term", ["%", "_", "/"])
+    def test_search_is_literal(self, client, term):
+        create_call(client, title="Plain")
+        create_call(client, title=f"A {term} B")
+        items = client.get(f"{API}/calls", params={"search": term}).json()["items"]
+        assert [c["title"] for c in items] == [f"A {term} B"]
+
+
+class TestTagLimits:
+    """The same rules for JSON, the upload form and an edit."""
+
+    @staticmethod
+    def send(client, tags: list[str]):
+        call_id = create_call(client)["id"]
+        file = {"file": ("a.txt", QUALIFIED_CALL.encode(), "text/plain")}
+        return [
+            client.post(f"{API}/calls", json={
+                "title": "t", "transcript": QUALIFIED_CALL, "tags": tags}),
+            client.post(f"{API}/calls/upload", files=file, data={"tags": ",".join(tags)}),
+            client.patch(f"{API}/calls/{call_id}", json={"tags": tags}),
+        ]
+
+    def test_tags_are_trimmed_shortened_and_unique(self, client):
+        for response in self.send(client, [" q3 ", "q3", "", "x" * 300]):
+            assert response.json()["tags"] == ["q3", "x" * 40]
+
+    def test_too_many_are_refused(self, client):
+        statuses = [r.status_code for r in self.send(client, [f"t{i}" for i in range(21)])]
+        assert statuses == [422, 400, 422]

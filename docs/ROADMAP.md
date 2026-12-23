@@ -1,118 +1,59 @@
 # Roadmap
 
-CallSense today does one thing well: transcript in, explainable qualification
-out. This is the path from that to a product a sales org runs day to day.
+Ordered by value for effort. Items link to an issue where one exists. Who this is
+for and why some items were rejected: [PRODUCT.md](PRODUCT.md). Smaller work for the
+next release is in the [1.0.0 milestone](https://github.com/aaron-seq/ML-voice-lead-analysis/milestone/1).
 
-Each phase is ordered by **value per unit of effort**, and each states what
-would have to be true to call it done.
+## Now: make the score trustworthy
 
----
+The score has never been checked against whether leads convert. Nothing else
+matters as much.
 
-## Shipped — Phase 0: Explainable analysis
+| Item | Done when |
+|---|---|
+| Calibrate against real outcomes ([#42](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/42)) | AUC and per-band conversion on at least 200 labelled calls are in [SCORING.md](SCORING.md), good or bad |
+| Settle the rep-monologue penalty ([#37](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/37)) | It rests on measured outcomes, or it no longer affects the score |
+| Inter-rater baseline | Two people label the same 50 calls, and their agreement is reported next to the engine's |
+| Lexicon coverage report ([#54](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/54)) | A command shows what share of prospect turns matched nothing |
 
-- Transcript parsing: AWS Transcribe, Whisper, WebVTT, SRT, diarised and plain text
-- Speaker-role inference
-- Lexicon sentiment with negation, intensifiers, downtoners
-- 10 buying-signal types, 7 objection categories with playbooks
-- Explainable lead score with evidence, penalties and separate confidence
-- Call outcome classification and next-best-action
-- Talk metrics, topics, extractive summaries
-- REST API, CLI, dashboard, CSV export
-- API-key auth with three roles, audit log, rate limiting
-- 194 tests; CI running lint, types, tests, Postgres, and an end-to-end smoke
-
----
-
-## Phase 1 — Make it trustworthy *(next)*
-
-The score is currently unvalidated. Nothing else matters as much as fixing that.
-
-| Item | Why | Done when |
-|---|---|---|
-| **Calibrate against real outcomes** | The rubric is untested against conversion | A public evaluation on ≥ 200 labelled calls, with AUC and per-band conversion published in `SCORING.md` |
-| **Settle the rep-monologue threshold** | Its sign is genuinely unknown: 2.5 min is discovery-call coaching guidance, but published cold-call research says longer rep bursts correlate with *success* | The flag is either re-grounded in measured outcomes or removed |
-| **Calibrate the unscored dynamics** | Interruptions, latency, speech rate and trajectory are measured and deliberately carry no weight ([ADR 0006](adr/0006-conversation-dynamics-from-timings.md)) | Each is either given a weight justified by labelled data, or documented as diagnostic-only for good |
-| **Golden-transcript regression suite** | Prevent silent scoring drift | 30 annotated transcripts with expected bands; CI fails on unexplained change |
-| **Lexicon coverage report** | Quantify the recall limit honestly | A command reporting what fraction of prospect turns matched nothing |
-| **Inter-rater baseline** | Know what "good" is | Two humans label 50 calls; report human–human agreement alongside engine–human |
-
-**Risk:** calibration may show the weights are poorly tuned for some funnels.
-That is the point of measuring.
-
----
-
-## Phase 2 — Fit into a real workflow
-
-Analysis nobody sees changes nothing.
+## Next: fit into a real workflow
 
 | Item | Notes |
 |---|---|
-| **CRM sync** | HubSpot and Salesforce first: push score, outcome and next actions onto the contact/opportunity |
-| **Audio ingestion** | Accept media, run ASR, feed the existing pipeline. Keep ASR pluggable. The target output is a *timed, diarised* transcript, which `app/analysis/dynamics.py` already consumes — so the consumer exists and has a tested contract |
-| **Dialer/meeting integrations** | Zoom, Gong, Aircall, Google Meet transcript webhooks |
-| **Async job queue** | Needed once audio (minutes, not milliseconds) is in scope; API returns 202 + status polling |
-| **Scheduled digests** | "Your 5 hottest calls and 3 unaddressed objections this week" |
+| First tagged release and package | Gives operators a version to pin and developers something to install |
+| CRM sync ([#57](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/57)) | HubSpot first: write score, outcome and next actions to the contact |
+| Audio input ([#36](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/36)) | A two-day spike decides whether to build it. It would need the project's first job queue |
+| Retention ([#56](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/56)) and redaction | Purge calls after a set time; mask card numbers, emails and addresses |
+| Upgrade path for the database ([#60](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/60)) | Needed before a feature that adds a column |
 
----
+## Later, once there are users
 
-## Phase 3 — Team and coaching
+- Rep scorecards, account timelines and comparing calls
+- Human corrections that become evaluation labels
+- Weekly digests and alerts
+- SSO and per-team data isolation
+- A normalised signals table, which removes the analytics limit described in
+  [API.md](API.md)
+- Prosody ([#43](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/43)),
+  unscored, and only if audio input ships
+- Embedding-based detection, a learned score beside the rubric, more languages.
+  Each trades away some of the ability to check the reasoning
 
-The manager's use case, which is where retention lives.
+## Not planned
 
-| Item | Notes |
-|---|---|
-| **Multi-call comparison** | Diff two calls; track one account across a sequence |
-| **Rep scorecards** | Talk ratio, discovery-question rate, objection-handling rate over time |
-| **Account timeline** | Every touch on one opportunity, with score trajectory |
-| **Coaching flags** | "This rep's talk ratio exceeded 70% on 8 of 12 calls" |
-| **Annotations** | Humans correct the engine; corrections become evaluation labels — closes the loop with Phase 1 |
-| **Saved views and alerts** | "Notify me when a hot lead has no next step" |
+- **A hosted service.** Self-hosting is the point.
+- **Real-time coaching during a call.** It has different latency constraints.
+- **Replacing the CRM.** CallSense should feed one.
+- **A conversion probability without outcome data.** It would be a made-up number.
 
----
+## How to help
 
-## Phase 4 — Scale and multi-tenancy
+1. **Labelled calls**, anonymised, with whether each one converted
+   ([#42](https://github.com/aaron-seq/ML-voice-lead-analysis/issues/42)).
+2. **Phrases your team hears** that the engine misses.
+3. **Parsers** for transcript formats it does not read.
 
-Only worth doing once Phases 1–3 have users.
-
-| Item | Notes |
-|---|---|
-| **Normalised signals table** | Removes the analytics scaling limit documented in `API.md` |
-| **SSO / OIDC** | Replaces static API keys |
-| **Row-level tenancy** | Per-team data isolation |
-| **Shared rate limiting** | Redis-backed; the current limiter is per-process |
-| **Retention policies** | Automatic purge — recorded customer conversations are regulated data |
-| **PII redaction** | Detect and mask card numbers, emails, addresses before storage |
-
----
-
-## Phase 5 — Better models, carefully
-
-Deliberately last. Every item here trades explainability for nuance, and the
-current architecture's main asset is that a rep can check the reasoning.
-
-| Item | Trade-off |
-|---|---|
-| **Embedding-based signal detection** | Catches novel phrasing; evidence becomes "similar to" rather than "matched" |
-| **Learned scoring model** | Only defensible once Phase 1 has produced a real dataset. Ship *alongside* the rubric with both scores visible |
-| **LLM-generated summaries** | Better prose, real hallucination risk. Would need per-claim grounding against transcript spans |
-| **Real speaker diarisation** | Replaces the heuristic; needs audio, so it follows Phase 2 |
-| **Multi-language** | Lexicons per language, or a multilingual embedding approach |
-
----
-
-## Explicitly not planned
-
-- **A hosted SaaS offering.** Self-hosted is the point.
-- **Real-time in-call coaching.** A different product with different latency
-  constraints.
-- **Replacing the CRM.** CallSense should feed one, not become one.
-
-## Contributing to the roadmap
-
-The most valuable contributions right now, in order:
-
-1. **Labelled call data** for Phase 1 calibration (anonymised).
-2. **Lexicon coverage** — phrases your team uses that the engine misses.
-3. **Transcript format support** — a parser for a dialer we do not handle.
-
-See [CONTRIBUTING.md](../CONTRIBUTING.md).
+New here? Start with a
+[good first issue](https://github.com/aaron-seq/ML-voice-lead-analysis/labels/good%20first%20issue). See
+[CONTRIBUTING.md](../CONTRIBUTING.md). What has shipped is in the
+[changelog](../CHANGELOG.md).

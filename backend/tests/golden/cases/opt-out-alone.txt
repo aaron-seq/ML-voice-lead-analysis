@@ -1,0 +1,5 @@
+Rep: Hi Dana, this is Tom calling from Northwind, thanks for making the time.
+Prospect: We're struggling with manual reporting and we have budget for this. It's my decision.
+Rep: Great, how much time does the reporting take you each week?
+Prospect: About ten hours. But please stop calling me, I handle this by email only.
+Rep: Understood, I'll note that down.
