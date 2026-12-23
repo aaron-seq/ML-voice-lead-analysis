@@ -286,7 +286,9 @@ export function CallDetailView({
         </header>
         <dl className="stat-grid">
           <div>
-            <dt>Prospect sentiment</dt>
+            <dt>
+              {analysis.sentiment.prospect === null ? 'Sentiment, all speakers' : 'Prospect sentiment'}
+            </dt>
             <dd>
               {sentimentLabel(analysis.sentiment.prospect ?? analysis.sentiment.overall)}
               <span className="muted">

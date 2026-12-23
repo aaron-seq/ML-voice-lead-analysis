@@ -80,6 +80,10 @@ of the cases in `tests/golden/cases/`. When a change is meant to move them:
 2. Run `pytest tests/golden --update-golden`.
 3. Commit `expected.json` with the change, so the diff shows which calls moved.
 
+CI compares the scores with the base branch, so the version has to go up even if
+`expected.json` was edited by hand. `GOLDEN_BASE=main pytest tests/golden` runs the
+same check.
+
 To pin a new behaviour, add a transcript named after it to `tests/golden/cases/`
 and run the update. New cases need no version bump.
 
