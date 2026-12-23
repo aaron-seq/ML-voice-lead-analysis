@@ -13,7 +13,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/call-detail-dark.png">
-  <img src="docs/images/call-detail.png" alt="A scored call: next actions first, then unanswered objections and the score breakdown" width="820">
+  <img src="docs/images/call-detail.png" alt="A scored call in the dashboard: what to do next, then the points behind the score with the words that earned them" width="820">
 </picture>
 
 </div>
