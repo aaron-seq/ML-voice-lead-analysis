@@ -117,6 +117,14 @@ _REP_CONFIRMS = re.compile(
     r"|marketing|phone) )?(?:lists?|database|books|records|system)\b"
 )
 
+# Every pattern above needs one of these. Most of what is said has none, and
+# looking for them first halves the time a call takes.
+OPT_OUT_WORDS = frozenset({
+    "dont", "not", "never", "no", "stop", "quit", "take", "taking", "taken", "get",
+    "cross", "strike", "remove", "removing", "removed", "delete", "erase", "opt",
+    "unsubscribe", "lose", "forget", "leave",
+})
+
 
 def find_opt_out(clause: str, *, by_rep: bool) -> re.Match[str] | None:
     """The opt-out in ``clause``, given as tokens joined by single spaces."""

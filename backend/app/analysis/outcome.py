@@ -28,7 +28,7 @@ from app.analysis.lexicons import (
     VENDOR_NOUNS,
     WITHDRAWAL_PHRASES,
 )
-from app.analysis.opt_out import as_phrase_match, find_opt_out
+from app.analysis.opt_out import OPT_OUT_WORDS, as_phrase_match, find_opt_out
 from app.analysis.text import (
     PhraseMatch,
     PhraseMatcher,
@@ -184,6 +184,8 @@ class _Utterance:
 
     def opt_outs(self, *, by_rep: bool) -> list[PhraseMatch]:
         """Requests not to be contacted, or the rep's word that they will not."""
+        if OPT_OUT_WORDS.isdisjoint(self.tokens):
+            return []
         return [
             as_phrase_match(
                 found, start, self.words, CallOutcomeLabel.NOT_INTERESTED.value
