@@ -15,7 +15,9 @@ Usage::
 
     python -m app.cli.main evaluate labelled_calls.csv
 
-CSV columns: ``transcript_path``, ``converted`` (0/1), optional ``band``.
+CSV columns: ``transcript_path`` and ``converted`` (1/0, true/false or yes/no, in
+any case). A missing column or an outcome that is none of these stops the run: a
+guessed label would quietly corrupt the very numbers this module exists to check.
 """
 
 from __future__ import annotations
@@ -25,7 +27,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.analysis.engine import AnalysisEngine
+from app.core.errors import ValidationError
 from app.domain.models import LeadBand
+
+_OUTCOMES: dict[str, int] = {
+    **dict.fromkeys(("1", "1.0", "true", "t", "yes", "y"), 1),
+    **dict.fromkeys(("0", "0.0", "false", "f", "no", "n"), 0),
+}
 
 
 @dataclass
@@ -126,42 +134,81 @@ def roc_auc(scores: list[float], labels: list[int]) -> float | None:
     return (rank_sum - positives * (positives + 1) / 2.0) / (positives * negatives)
 
 
+def _read_labels(csv_path: Path) -> list[tuple[int, str, int | None]]:
+    """Row number, transcript path and outcome of every row, all validated.
+
+    The outcome is None only where the path is missing too, since such a row is
+    reported and skipped.
+    """
+    # utf-8-sig: Excel's "CSV UTF-8" starts with a byte-order mark.
+    with csv_path.open(newline="", encoding="utf-8-sig") as handle:
+        try:
+            reader = csv.DictReader(handle)
+            columns = [name.strip() for name in reader.fieldnames or []]
+            reader.fieldnames = columns
+            rows = list(reader)
+        except (UnicodeDecodeError, csv.Error) as exc:
+            raise ValidationError(
+                f"{csv_path.name} is not a readable UTF-8 CSV file: {exc}"
+            ) from exc
+
+    missing = [c for c in ("transcript_path", "converted") if c not in columns]
+    if missing:
+        raise ValidationError(
+            f"{csv_path.name} has no column named {' or '.join(missing)}. "
+            f"Found: {', '.join(columns) or 'nothing'}"
+        )
+
+    labelled: list[tuple[int, str, int | None]] = []
+    for row_number, row in enumerate(rows, start=2):
+        raw_path = (row["transcript_path"] or "").strip()
+        value = (row["converted"] or "").strip()
+        converted = _OUTCOMES.get(value.lower())
+        if raw_path and converted is None:
+            raise ValidationError(
+                f"row {row_number} ({raw_path}): converted is {value!r}, "
+                "expected 1/0, true/false or yes/no"
+            )
+        labelled.append((row_number, raw_path, converted))
+    return labelled
+
+
 def evaluate(csv_path: Path, engine: AnalysisEngine | None = None) -> EvaluationReport:
-    """Score a labelled set of transcripts and report calibration."""
+    """Score a labelled set of transcripts and report calibration.
+
+    Raises:
+        ValidationError: A column is missing or an outcome is not recognised.
+    """
     engine = engine or AnalysisEngine()
     report = EvaluationReport()
     scores: list[float] = []
     labels: list[int] = []
     base = csv_path.parent
 
-    with csv_path.open(newline="", encoding="utf-8") as handle:
-        for row_number, row in enumerate(csv.DictReader(handle), start=2):
-            raw_path = (row.get("transcript_path") or "").strip()
-            if not raw_path:
-                report.errors.append(f"row {row_number}: missing transcript_path")
-                continue
+    for row_number, raw_path, converted in _read_labels(csv_path):
+        if not raw_path or converted is None:
+            report.errors.append(f"row {row_number}: missing transcript_path")
+            continue
 
-            path = Path(raw_path)
-            if not path.is_absolute():
-                path = base / path
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = base / path
 
-            try:
-                content = path.read_text(encoding="utf-8")
-                _, analysis = engine.analyse_text(content, call_id=path.stem,
-                                                  filename=path.name)
-                converted = int(str(row.get("converted", "0")).strip() in {"1", "true",
-                                                                          "True", "yes"})
-            except Exception as exc:
-                report.errors.append(f"row {row_number} ({raw_path}): {exc}")
-                continue
+        try:
+            _, analysis = engine.analyse_text(
+                path.read_bytes(), call_id=path.stem, filename=path.name
+            )
+        except Exception as exc:
+            report.errors.append(f"row {row_number} ({raw_path}): {exc}")
+            continue
 
-            band = analysis.lead_score.band.value
-            stats = report.by_band.setdefault(band, BandStats())
-            stats.total += 1
-            stats.converted += converted
+        band = analysis.lead_score.band.value
+        stats = report.by_band.setdefault(band, BandStats())
+        stats.total += 1
+        stats.converted += converted
 
-            scores.append(analysis.lead_score.score)
-            labels.append(converted)
+        scores.append(analysis.lead_score.score)
+        labels.append(converted)
 
     report.n = len(scores)
     if report.n:

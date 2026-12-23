@@ -51,6 +51,11 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # of from a two-party split that ignored it (issue #44). In timed calls, separate
 # remarks made during someone else's long turn are no longer joined into one
 # turn, which had credited the gaps between them as talk time (issue #39).
+#
+# Also 1.3.0: typographic apostrophes match like straight ones, negation stops at
+# the end of a sentence, and the parser keeps speech it used to drop (wrapped
+# lines, name-and-timestamp headers, numeric cues, AWS punctuation). AssemblyAI
+# timings are read as milliseconds.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding

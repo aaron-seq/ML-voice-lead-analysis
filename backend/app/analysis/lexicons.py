@@ -68,7 +68,8 @@ DOWNTONERS: dict[str, float] = {
 NEGATORS: frozenset[str] = frozenset({
     "not", "no", "never", "none", "nobody", "nothing", "neither", "nor",
     "cannot", "cant", "wont", "wouldnt", "shouldnt", "isnt", "arent",
-    "wasnt", "werent", "dont", "doesnt", "didnt", "hardly", "barely",
+    "wasnt", "werent", "dont", "doesnt", "didnt", "havent", "hasnt",
+    "hadnt", "hardly", "barely",
     "scarcely", "without", "lack", "lacks", "lacking",
 })
 

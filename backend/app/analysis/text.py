@@ -15,10 +15,17 @@ from dataclasses import dataclass
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])|\n+")
+# Word, macOS and many dialers write typographic apostrophes. They are folded for
+# matching only: the transcript and every quote keep what the source wrote.
+_APOSTROPHES = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
 _CONTRACTIONS = {
     "won't": "will not", "can't": "cannot", "n't": " not",
     "'re": " are", "'ve": " have", "'ll": " will", "'m": " am",
 }
+
+
+def _fold(text: str) -> str:
+    return text.translate(_APOSTROPHES).lower()
 
 
 def tokenize(text: str) -> list[str]:
@@ -27,7 +34,16 @@ def tokenize(text: str) -> list[str]:
     Apostrophes are removed rather than split so that "don't" -> "dont" matches
     the negator list, which stores the collapsed forms.
     """
-    return [t.replace("'", "") for t in _WORD_RE.findall(text.lower())]
+    return [t.replace("'", "") for t in _WORD_RE.findall(_fold(text))]
+
+
+def find_words(text: str) -> list[re.Match[str]]:
+    """The matches behind ``tokenize``, for callers that need the text between.
+
+    Offsets refer to each match's ``string``, not to ``text``: lower-casing can
+    change the length.
+    """
+    return list(_WORD_RE.finditer(_fold(text)))
 
 
 def split_sentences(text: str) -> list[str]:
@@ -44,11 +60,11 @@ def split_sentences(text: str) -> list[str]:
 def clean_transcript_text(text: str) -> str:
     """Strip transcription artifacts that would otherwise skew analysis."""
     text = re.sub(
-        r"\[(inaudible|unclear|crosstalk|silence|music|laughter|noise)[^\]]*\]",
+        r"\[(inaudible|unclear|crosstalk|silence|music|laughter|noise)[^\[\]]*\]",
         " ", text, flags=re.IGNORECASE,
     )
     text = re.sub(
-        r"\((inaudible|unclear|crosstalk)[^)]*\)", " ", text, flags=re.IGNORECASE
+        r"\((inaudible|unclear|crosstalk)[^()]*\)", " ", text, flags=re.IGNORECASE
     )
     text = re.sub(r"\b(um+|uh+|erm+|mm+hm*)\b", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text)
