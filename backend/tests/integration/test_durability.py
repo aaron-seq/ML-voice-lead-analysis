@@ -96,3 +96,69 @@ class TestSuccessMeansCommitted:
         blob.mkdir()  # unlink() on a directory fails, for root as well
         assert client.delete(f"{API}/calls/{call_id}").status_code == 204
         assert client.get(f"{API}/calls/{call_id}").status_code == 404
+
+
+TIMED = """{"segments": [
+    {"speaker": "Rep", "start": 0, "end": 5, "text": "How do you handle this today?"},
+    {"speaker": "Prospect", "start": 6, "end": %s, "text": "Badly. We have budget."}
+]}"""
+
+
+class TestNothingIsLeftBehind:
+    """A stored transcript without a row cannot be found or deleted by anyone.
+    Refused input used to leave one on PostgreSQL."""
+
+    def test_no_transcript_remains_when_the_row_cannot_be_written(self, client, blobs):
+        with failing_commits():
+            client.post(
+                f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+            )
+        assert stored(blobs) == set()
+
+    @pytest.mark.parametrize("field", ["title", "owner"])
+    def test_nul_is_refused_before_anything_is_stored(self, client, blobs, field):
+        call_id = create_call(client)["id"]
+        bad = {"title": "t", field: "a\x00b"}
+        file = {"file": ("a.txt", QUALIFIED_CALL.encode(), "text/plain")}
+
+        for response in (
+            client.post(f"{API}/calls", json={"transcript": QUALIFIED_CALL, **bad}),
+            client.post(f"{API}/calls/upload", files=file, data=bad),
+            client.patch(f"{API}/calls/{call_id}", json=bad),
+        ):
+            assert response.status_code == 422
+            assert response.json()["context"]["errors"][0]["field"] == field
+        assert stored(blobs) == {call_id}
+
+    @pytest.mark.parametrize("field", ["search", "owner"])
+    def test_nul_in_a_filter_is_refused(self, client, field):
+        response = client.get(f"{API}/calls", params={field: "\x00"})
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("value", ["Infinity", "1e999", '"inf"'])
+    def test_an_infinite_timing_is_refused_with_a_reason(self, client, blobs, value):
+        transcript = TIMED % value
+        response = client.post(f"{API}/calls", json={"title": "t", "transcript": transcript})
+        assert response.status_code == 400
+        assert response.json()["code"] == "unsupported_format"
+
+        # Kept, like any rejected upload, so it can be seen and deleted.
+        [call] = client.get(f"{API}/calls?status=failed").json()["items"]
+        assert "finite" in call["error"]
+        assert client.delete(f"{API}/calls/{call['id']}").status_code == 204
+        assert stored(blobs) == set()
+
+        stateless = client.post(f"{API}/calls/analyse", json={"transcript": transcript})
+        assert stateless.status_code == 400
+
+    def test_a_result_that_cannot_be_stored_leaves_a_failed_call(self, client, blobs):
+        """Not one that is pending for ever."""
+        (blobs / "parsed").write_text("a file where a directory should be")
+        response = client.post(
+            f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+        )
+        assert response.status_code == 500
+        [call] = client.get(f"{API}/calls").json()["items"]
+        assert call["status"] == "failed"
+        assert call["lead_score"] is None
+        assert stored(blobs) == {call["id"]}

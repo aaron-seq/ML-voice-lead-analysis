@@ -8,14 +8,15 @@ apart in how they name, store or analyse a call.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import uuid
 
 from app.analysis.engine import AnalysisEngine
-from app.core.errors import CallSenseError
+from app.core.errors import CallSenseError, UnsupportedFormatError
 from app.core.metrics import record_ingestion_failure
 from app.db.repository import AuditRepository, CallRepository
-from app.domain.models import AnalysisStatus, Call
+from app.domain.models import AnalysisStatus, Call, CallAnalysis, Transcript
 from app.storage.base import BlobStore
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,21 @@ def derive_title(filename: str | None, fallback: str = "Untitled call") -> str:
     cleaned = re.sub(r"[_-]+", " ", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned[:200] or fallback
+
+
+def analyse_transcript(
+    engine: AnalysisEngine,
+    content: bytes | str,
+    call_id: str,
+    filename: str | None = None,
+) -> tuple[Transcript, CallAnalysis]:
+    """Run the engine, refusing a result that could not be stored."""
+    transcript, analysis = engine.analyse_text(content, call_id, filename)
+    # Python's JSON parser accepts Infinity; PostgreSQL's does not.
+    if any(math.isinf(s.start_s or 0) or math.isinf(s.end_s or 0)
+           for s in transcript.segments):
+        raise UnsupportedFormatError("Transcript timings must be finite numbers")
+    return transcript, analysis
 
 
 class IngestionService:
@@ -78,62 +94,53 @@ class IngestionService:
         blob_key = f"transcripts/{call_id}"
         source_uri = await self._blobs.put(blob_key, raw, "text/plain; charset=utf-8")
 
-        await self._repo.create(
-            call_id=call_id,
-            title=title,
-            source_format="unknown",
-            source_uri=source_uri,
-            owner=owner,
-            tags=tags,
-        )
-        await self._repo.commit()
+        try:
+            await self._repo.create(
+                call_id=call_id,
+                title=title,
+                source_format="unknown",
+                source_uri=source_uri,
+                owner=owner,
+                tags=tags,
+            )
+            await self._repo.commit()
+        except BaseException:
+            # Without a row nobody could find this transcript, or delete it.
+            await self._delete_blobs(call_id)
+            raise
 
         try:
-            transcript, analysis = self._engine.analyse_text(
-                raw, call_id=call_id, filename=filename
+            transcript, analysis = analyse_transcript(
+                self._engine, raw, call_id, filename
             )
-        except CallSenseError as exc:
+            call = await self._repo.attach_analysis(
+                call_id, analysis, transcript.word_count, transcript.source_format
+            )
+            # Persist the normalised transcript so the UI can show role-attributed
+            # turns without re-parsing, and so evidence indices stay valid.
+            await self._blobs.put(
+                f"parsed/{call_id}",
+                transcript.model_dump_json().encode("utf-8"),
+                "application/json",
+            )
+
+            if self._audit:
+                await self._audit.record(
+                    principal_id,
+                    "call.ingest",
+                    call_id,
+                    {"title": title, "format": transcript.source_format,
+                     "words": transcript.word_count},
+                )
+            await self._repo.commit()
+        except Exception as exc:
             # A bad transcript is the user's problem to fix, but the record and
             # the stored blob remain so they can see what was rejected and why.
-            # Committed explicitly: re-raising rolls the session back otherwise.
-            await self._repo.mark_status(call_id, AnalysisStatus.FAILED, exc.message)
-            await self._repo.commit()
-            record_ingestion_failure(exc.code)
-            logger.warning(
-                "Ingestion failed", extra={"call_id": call_id, "reason": exc.code}
+            record_ingestion_failure(
+                exc.code if isinstance(exc, CallSenseError) else "unexpected_error"
             )
+            await self._record_failure(call_id, exc)
             raise
-        except Exception as exc:
-            await self._repo.mark_status(
-                call_id,
-                AnalysisStatus.FAILED,
-                f"Unexpected analysis error: {exc}",
-            )
-            await self._repo.commit()
-            record_ingestion_failure("unexpected_error")
-            logger.exception("Unexpected analysis failure", extra={"call_id": call_id})
-            raise
-
-        call = await self._repo.attach_analysis(
-            call_id, analysis, transcript.word_count, transcript.source_format
-        )
-        # Persist the normalised transcript so the UI can show role-attributed
-        # turns without re-parsing, and so evidence indices stay valid.
-        await self._blobs.put(
-            f"parsed/{call_id}",
-            transcript.model_dump_json().encode("utf-8"),
-            "application/json",
-        )
-
-        if self._audit:
-            await self._audit.record(
-                principal_id,
-                "call.ingest",
-                call_id,
-                {"title": title, "format": transcript.source_format,
-                 "words": transcript.word_count},
-            )
-        await self._repo.commit()
 
         logger.info(
             "Call ingested",
@@ -156,10 +163,9 @@ class IngestionService:
 
         await self._repo.mark_status(call_id, AnalysisStatus.RUNNING)
         try:
-            transcript, analysis = self._engine.analyse_text(raw, call_id=call_id)
+            transcript, analysis = analyse_transcript(self._engine, raw, call_id)
         except Exception as exc:
-            await self._repo.mark_status(call_id, AnalysisStatus.FAILED, str(exc))
-            await self._repo.commit()
+            await self._record_failure(call_id, exc)
             raise
 
         updated = await self._repo.attach_analysis(
@@ -198,10 +204,29 @@ class IngestionService:
         # The transcript cannot be recovered, so it goes only once the row's
         # deletion is certain.
         await self._repo.commit()
+        await self._delete_blobs(call_id)
+
+    async def _record_failure(self, call_id: str, exc: Exception) -> None:
+        """Mark a call as failed, and commit: re-raising rolls the session back."""
+        if isinstance(exc, CallSenseError):
+            message = exc.message
+            logger.warning(
+                "Analysis failed", extra={"call_id": call_id, "reason": exc.code}
+            )
+        else:
+            message = f"Unexpected analysis error: {exc}"
+            logger.error(
+                "Unexpected analysis failure", exc_info=exc, extra={"call_id": call_id}
+            )
+        await self._repo.rollback()  # whatever was half written when it failed
+        await self._repo.mark_status(call_id, AnalysisStatus.FAILED, message)
+        await self._repo.commit()
+
+    async def _delete_blobs(self, call_id: str) -> None:
         for key in (f"transcripts/{call_id}", f"parsed/{call_id}"):
             try:
                 await self._blobs.delete(key)
             except Exception:
-                # The row is gone; an orphaned blob is a cleanup task, not a
+                # There is no row; an orphaned blob is a cleanup task, not a
                 # reason to fail the user's delete.
                 logger.warning("Failed to delete blob", extra={"key": key})
