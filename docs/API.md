@@ -44,6 +44,7 @@ server log line for that request — quote it in bug reports.
 | `unauthenticated` | 401 | Missing or invalid API key |
 | `forbidden` | 403 | Role too low; `context` names the required role |
 | `not_found` | 404 | No such call |
+| `payload_too_large` | 413 | Request body over `MAX_UPLOAD_BYTES` plus 1 MB |
 | `rate_limited` | 429 | Budget exceeded; honour `Retry-After` |
 | `storage_error` | 502 | Blob storage unreachable |
 
@@ -110,8 +111,7 @@ Ingest a transcript supplied inline. Returns **201** with the full analysis.
 ### `POST /api/v1/calls/upload`  *(analyst)*
 
 Multipart upload. Fields: `file` (required), `title`, `owner`, `tags`
-(comma-separated). Title is derived from the filename when omitted. The body is
-read with an enforced size cap rather than trusting `Content-Length`.
+(comma-separated). Title is derived from the filename when omitted.
 
 ```bash
 curl -X POST localhost:8000/api/v1/calls/upload \

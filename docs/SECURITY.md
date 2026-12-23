@@ -7,7 +7,7 @@
 | Authentication | Static API keys, SHA-256 hashed in memory, compared with `hmac.compare_digest` |
 | Authorisation | Three ordered roles: viewer < analyst < admin |
 | Rate limiting | Per-principal sliding window, 120 req/min default |
-| Input validation | Pydantic on every request; upload size capped by reading the stream, not trusting `Content-Length` |
+| Input validation | Request bodies bounded before parsing, declared or chunked; Pydantic on every request |
 | SQL injection | Parameterised queries throughout; `sort_by` restricted to an allowlist |
 | Path traversal | Blob keys are derived server-side from validated call IDs, regex-restricted, and re-checked against the storage root after resolution |
 | Transport headers | CSP, `X-Frame-Options: DENY`, nosniff, referrer policy; HSTS in staging/production |

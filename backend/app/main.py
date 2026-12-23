@@ -19,7 +19,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.exceptions import ExceptionMiddleware
 
 from app.analysis.engine import AnalysisEngine
-from app.api.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.api.middleware import (
+    BodyLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.api.routers import analytics, calls, system
 from app.core.config import Environment, Settings, get_settings
 from app.core.errors import CallSenseError
@@ -29,6 +33,10 @@ from app.db.session import create_schema, dispose_engine, init_engine
 from app.storage.base import build_store
 
 logger = logging.getLogger(__name__)
+
+# Room in a request body for what surrounds the transcript: multipart framing
+# and form fields, or JSON escaping.
+BODY_OVERHEAD_BYTES = 1024 * 1024
 
 DESCRIPTION = """
 Call intelligence for sales teams: turn recorded sales conversations into
@@ -121,7 +129,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def _register_middleware(app: FastAPI, settings: Settings) -> None:
     # Order matters: the last one added is the outermost, so the request context
     # is established before anything else can log.
-    #
+    app.add_middleware(
+        BodyLimitMiddleware, max_bytes=settings.max_upload_bytes + BODY_OVERHEAD_BYTES
+    )
     # Starlette runs the handler for ``Exception`` outside every middleware, so
     # its 500 would skip the metrics, the access log and the headers below.
     # Running the same handlers in here as well turns it into a normal response.

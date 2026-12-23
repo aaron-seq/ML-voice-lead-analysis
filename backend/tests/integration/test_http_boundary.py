@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import StorageError
 from app.core.metrics import registry
-from app.main import create_app
+from app.main import BODY_OVERHEAD_BYTES, create_app
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 
@@ -63,3 +63,73 @@ class TestUnhandledExceptions:
         assert [r.message for r in caplog.records if r.exc_info] == [
             "Unhandled exception on /boom/bug"
         ]
+
+
+class TestBodyLimit:
+    """The limit applies to the bytes received, before auth and parsing."""
+
+    LIMIT = 1000 + BODY_OVERHEAD_BYTES
+
+    @pytest.fixture
+    def small(self, settings):
+        limited = settings.model_copy(
+            update={
+                "max_upload_bytes": 1000,
+                "auth_enabled": True,
+                "api_keys": ["cs_test_admin_key_00000000000:admin"],
+            }
+        )
+        with TestClient(create_app(limited)) as client:
+            yield client
+
+    @staticmethod
+    def _multipart(size: int) -> tuple[bytes, dict[str, str]]:
+        head = (
+            b'--zz\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="a.txt"\r\n\r\n'
+        )
+        tail = b"\r\n--zz--\r\n"
+        body = head + b"a" * (size - len(head) - len(tail)) + tail
+        return body, {"Content-Type": "multipart/form-data; boundary=zz"}
+
+    @staticmethod
+    def _json(size: int) -> tuple[bytes, dict[str, str]]:
+        head, tail = b'{"title":"t","transcript":"', b'"}'
+        body = head + b"a" * (size - len(head) - len(tail)) + tail
+        return body, {"Content-Type": "application/json"}
+
+    @pytest.mark.parametrize("chunked", [False, True], ids=["declared", "chunked"])
+    @pytest.mark.parametrize(
+        ("path", "build"),
+        [("/api/v1/calls", _json), ("/api/v1/calls/upload", _multipart)],
+        ids=["json", "multipart"],
+    )
+    def test_the_boundary_is_exact(self, small, path, build, chunked):
+        def post(size: int):
+            body, headers = build(size)
+            chunks = (body[i : i + 65536] for i in range(0, len(body), 65536))
+            return small.post(
+                path, content=chunks if chunked else body, headers=headers | ORIGIN
+            )
+
+        # At the limit the body is read, and the missing key decides.
+        assert post(self.LIMIT).status_code == 401
+
+        response = post(self.LIMIT + 1)
+        assert response.status_code == 413
+        body = response.json()
+        assert body["code"] == "payload_too_large"
+        assert body["context"] == {"max_bytes": self.LIMIT}
+        assert body["request_id"] == response.headers["X-Request-ID"]
+        assert response.headers["Access-Control-Allow-Origin"] == ORIGIN["Origin"]
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_a_transcript_at_the_upload_limit_is_accepted(self, small):
+        """The framing around a file must not count against the file."""
+        response = small.post(
+            "/api/v1/calls/upload",
+            files={"file": ("a.txt", b"Rep: Hi.\nProspect: Hi.".ljust(1000))},
+            data={"title": "t" * 200},
+            headers={"X-API-Key": "cs_test_admin_key_00000000000"},
+        )
+        assert response.status_code == 201
