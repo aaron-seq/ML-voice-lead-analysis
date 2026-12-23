@@ -90,6 +90,33 @@ class TestAwsTranscribe:
         assert transcript.segments[0].start_s == 0.0
         assert transcript.duration_s == pytest.approx(3.0)
 
+    def test_diarised_output_keeps_punctuation_and_every_word(self):
+        """Punctuation has no start time; "well" has no label in this file."""
+        def word(start: str, content: str) -> dict:
+            return {"type": "pronunciation", "start_time": start,
+                    "alternatives": [{"content": content}]}
+
+        def mark(content: str) -> dict:
+            return {"type": "punctuation", "alternatives": [{"content": content}]}
+
+        payload = {"results": {
+            "transcripts": [{"transcript": "Any budget? Yes, well, approved."}],
+            "speaker_labels": {"segments": [
+                {"speaker_label": "spk_0", "start_time": "0.0", "end_time": "1.0",
+                 "items": [{"start_time": "0.0"}, {"start_time": "0.5"}]},
+                {"speaker_label": "spk_1", "start_time": "1.6", "end_time": "3.0",
+                 "items": [{"start_time": "1.6"}, {"start_time": "2.4"}]},
+            ]},
+            "items": [
+                word("0.0", "Any"), word("0.5", "budget"), mark("?"),
+                word("1.6", "Yes"), mark(","), word("2.0", "well"), mark(","),
+                word("2.4", "approved"), mark("."),
+            ],
+        }}
+        assert turns(json.dumps(payload)) == [
+            ("spk_0", "Any budget?"), ("spk_1", "Yes, well, approved."),
+        ]
+
     def test_falls_back_to_flat_transcript_without_labels(self):
         payload = {
             "results": {"transcripts": [{"transcript": "One sentence. Another one."}]}

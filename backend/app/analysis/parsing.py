@@ -109,27 +109,33 @@ def _parse_aws_transcribe(payload: dict[str, Any]) -> Transcript:
     labels = results.get("speaker_labels", {}).get("segments", [])
 
     if labels and items:
-        # Index pronunciation items by start time for O(1) lookup per label item.
-        by_start: dict[str, dict[str, Any]] = {
-            item["start_time"]: item
-            for item in items
-            if item.get("type") == "pronunciation" and "start_time" in item
+        # Labels say which segment each start time belongs to. Walking the items
+        # themselves keeps every word, and the punctuation that follows it:
+        # punctuation carries no timing, so no label refers to it.
+        segment_at = {
+            entry["start_time"]: index
+            for index, seg in enumerate(labels)
+            for entry in seg.get("items", [])
         }
-        raw: list[dict[str, Any]] = []
-        for seg in labels:
-            words = [
-                by_start[entry["start_time"]]["alternatives"][0]["content"]
-                for entry in seg.get("items", [])
-                if entry.get("start_time") in by_start
-            ]
-            if not words:
-                continue
-            raw.append({
+        words: list[list[str]] = [[] for _ in labels]
+        current = 0
+        for item in items if segment_at else []:
+            content = item["alternatives"][0]["content"]
+            if item.get("type") != "punctuation":
+                current = segment_at.get(item.get("start_time"), current)
+                words[current].append(content)
+            elif words[current]:
+                words[current][-1] += content
+        raw: list[dict[str, Any]] = [
+            {
                 "speaker": seg.get("speaker_label", "unknown"),
-                "text": " ".join(words),
+                "text": " ".join(spoken),
                 "start_s": float(seg["start_time"]),
                 "end_s": float(seg["end_time"]),
-            })
+            }
+            for seg, spoken in zip(labels, words, strict=True)
+            if spoken
+        ]
         if raw:
             return _finalise(raw, "aws_transcribe", language)
 
