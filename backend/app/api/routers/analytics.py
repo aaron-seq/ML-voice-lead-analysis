@@ -23,6 +23,7 @@ from app.api.deps import (
     RequireAnalyst,
     RequireViewer,
 )
+from app.api.schemas import DbText
 from app.db.repository import EXPORT_MAX_ROWS, CallFilter
 from app.domain.models import LeadBand, PipelineAnalytics, utcnow
 
@@ -78,7 +79,7 @@ async def export_csv(
     repo: CallRepoDep,
     audit: AuditRepoDep,
     band: Annotated[list[LeadBand] | None, Query()] = None,
-    owner: Annotated[str | None, Query(max_length=128)] = None,
+    owner: Annotated[DbText | None, Query(max_length=128)] = None,
     min_score: Annotated[float | None, Query(ge=0, le=100)] = None,
     created_after: Annotated[datetime | None, Query()] = None,
 ) -> StreamingResponse:

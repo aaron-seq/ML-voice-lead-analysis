@@ -31,7 +31,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
+        request_id = (
+            request.headers.get("X-Request-ID", "")[:128] or uuid.uuid4().hex[:16]
+        )
         request_token = request_id_var.set(request_id)
         principal_token = principal_var.set("-")
         request.state.request_id = request_id

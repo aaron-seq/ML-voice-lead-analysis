@@ -32,7 +32,7 @@ from app.api.schemas import (
     UpdateCallRequest,
     clean_tags,
 )
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import NotFoundError, PayloadTooLargeError, ValidationError
 from app.db.repository import SORTABLE, CallFilter
 from app.domain.models import AnalysisStatus, CallOutcomeLabel, LeadBand, Transcript
 from app.services.ingestion import (
@@ -133,7 +133,7 @@ async def create_call(
 ) -> CallDetailResponse:
     """Ingest and analyse a transcript supplied inline."""
     if len(payload.transcript.encode("utf-8")) > settings.max_upload_bytes:
-        raise ValidationError(
+        raise PayloadTooLargeError(
             "Transcript exceeds the maximum size",
             max_bytes=settings.max_upload_bytes,
         )
@@ -177,7 +177,7 @@ async def upload_call(
     while chunk := await file.read(64 * 1024):
         total += len(chunk)
         if total > settings.max_upload_bytes:
-            raise ValidationError(
+            raise PayloadTooLargeError(
                 "Uploaded file exceeds the maximum size",
                 max_bytes=settings.max_upload_bytes,
             )
@@ -220,7 +220,7 @@ async def analyse_only(
     callers who are not permitted to store customer conversations here.
     """
     if len(payload.transcript.encode("utf-8")) > settings.max_upload_bytes:
-        raise ValidationError(
+        raise PayloadTooLargeError(
             "Transcript exceeds the maximum size",
             max_bytes=settings.max_upload_bytes,
         )

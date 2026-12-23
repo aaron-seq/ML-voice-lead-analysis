@@ -48,11 +48,10 @@ async def get_principal(
         return _record(request, ANONYMOUS_ADMIN)
 
     registry: ApiKeyRegistry = request.app.state.api_keys
-    principal = registry.resolve(x_api_key)
-
+    # Recorded first, so the log says who was over the limit.
+    principal = _record(request, registry.resolve(x_api_key))
     await request.app.state.rate_limiter.check(principal.id)
-
-    return _record(request, principal)
+    return principal
 
 
 def _record(request: Request, principal: Principal) -> Principal:

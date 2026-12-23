@@ -44,7 +44,7 @@ for that request. Quote it in bug reports.
 | `unauthenticated` | 401 | Missing or invalid API key |
 | `forbidden` | 403 | Role too low; `context` names the required role |
 | `not_found` | 404 | No such call |
-| `payload_too_large` | 413 | Request body over `MAX_UPLOAD_BYTES` plus 1 MB |
+| `payload_too_large` | 413 | Transcript over `MAX_UPLOAD_BYTES`, or request body over that plus 1 MB |
 | `rate_limited` | 429 | Budget exceeded; honour `Retry-After` |
 | `http_404`, `http_405` | 404, 405 | No such path, or not with that method |
 | `internal_error` | 500 | Unexpected failure. The log has the detail, under `request_id` |

@@ -3,6 +3,7 @@ counted, logged and carries the standard headers."""
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -165,6 +166,23 @@ class TestBodyLimit:
         assert response.headers["Access-Control-Allow-Origin"] == ORIGIN["Origin"]
         assert response.headers["X-Content-Type-Options"] == "nosniff"
 
+    def test_a_transcript_just_over_the_limit_gets_the_same_answer(self, small):
+        """Over MAX_UPLOAD_BYTES, though the request as a whole is not."""
+        key = {"X-API-Key": "cs_test_admin_key_00000000000"}
+        text = "Rep: Hi.\nProspect: Hi.".ljust(1001)
+        for response in (
+            small.post(
+                "/api/v1/calls/upload", files={"file": ("a.txt", text)}, headers=key
+            ),
+            small.post(
+                "/api/v1/calls", json={"title": "t", "transcript": text}, headers=key
+            ),
+            small.post("/api/v1/calls/analyse", json={"transcript": text}, headers=key),
+        ):
+            assert response.status_code == 413
+            assert response.json()["code"] == "payload_too_large"
+            assert response.json()["context"] == {"max_bytes": 1000}
+
     def test_a_transcript_at_the_upload_limit_is_accepted(self, small):
         """The framing around a file must not count against the file."""
         response = small.post(
@@ -174,3 +192,31 @@ class TestBodyLimit:
             headers={"X-API-Key": "cs_test_admin_key_00000000000"},
         )
         assert response.status_code == 201
+
+
+class TestAccessLog:
+    def test_a_rate_limited_request_names_the_caller(self, settings, capsys):
+        limited = settings.model_copy(
+            update={
+                "auth_enabled": True,
+                "api_keys": ["cs_test_admin_key_00000000000:admin"],
+                "rate_limit_per_minute": 1,
+                "log_format": "json",
+                "log_level": "INFO",
+            }
+        )
+        key = {"X-API-Key": "cs_test_admin_key_00000000000"}
+        with TestClient(create_app(limited)) as client:
+            for expected in (200, 429):
+                assert client.get("/api/v1/calls", headers=key).status_code == expected
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        served, refused = [line for line in lines if line["logger"] == "app.access"]
+        assert refused["principal"] == served["principal"] != "-"
+
+    def test_a_supplied_request_id_is_kept_up_to_a_length(self, client):
+        def echoed(value: str) -> str:
+            response = client.get("/health/live", headers={"X-Request-ID": value})
+            return response.headers["X-Request-ID"]
+
+        assert echoed("trace-1") == "trace-1"
+        assert echoed("x" * 5000) == "x" * 128

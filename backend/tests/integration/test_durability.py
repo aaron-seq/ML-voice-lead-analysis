@@ -140,6 +140,10 @@ class TestNothingIsLeftBehind:
         response = client.get(f"{API}/calls", params={field: "\x00"})
         assert response.status_code == 422
 
+    def test_nul_in_an_export_filter_is_refused(self, client):
+        response = client.get(f"{API}/export/calls.csv", params={"owner": "\x00"})
+        assert response.status_code == 422
+
     def test_nul_in_an_id_and_a_page_beyond_64_bits_are_refused(self, client):
         assert client.get(f"{API}/calls/%00").status_code == 422
         assert client.get(f"{API}/calls?page=100000000000000000000").status_code == 422
