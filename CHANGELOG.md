@@ -34,6 +34,10 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
 - With three or more speakers and no labels, no talk ratio is reported, instead of
   one that may be wrong (#44).
 - `callsense import` exits with an error if any file failed.
+- Deleting a call returns 502, and keeps the call, if its transcript cannot be
+  removed. It used to report success.
+- A call's details no longer include `source_uri`, and the audit log no longer
+  includes titles.
 - Next.js 16.5 and ESLint 10.
 
 ### Fixed
@@ -58,11 +62,16 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
 - Reply times were wrong when someone said "mm-hm" during a long turn.
 - The dashboard's CSV export works with authentication on, and the list refreshes
   after a call is re-analysed.
+- The dashboard can retry a failed request and a call that was never analysed, shows
+  an opened call on a phone, and has readable band colours in dark mode.
+- A server that stops during an upload no longer leaves a transcript nobody can find.
+- Some workers failed when several started at once on an empty database.
 - S3 storage lacked its dependency.
 
 ### Security
 
 - Dependencies with known vulnerabilities were upgraded.
-- Error messages, readiness checks and the CSV export were hardened.
+- Error messages, readiness checks, the CSV export and the handling of large requests
+  were hardened.
 
 [1.0.0]: https://github.com/aaron-seq/ML-voice-lead-analysis/commits/main

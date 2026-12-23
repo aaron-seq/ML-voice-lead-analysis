@@ -51,7 +51,8 @@ sum(rate(callsense_conversation_dynamics_total{available="false"}[1h]))
 
 **Audit.** `GET /api/v1/audit` (admin only) lists who ingested, re-analysed,
 edited, deleted or exported what, and when. Failed ingests and re-analyses are
-included.
+included. Entries name a call by its id. Those written before 1.0.0 also hold the
+title of the call.
 
 ## Common tasks
 
@@ -103,12 +104,12 @@ differ.
 
 | | |
 |---|---|
-| 40-turn call (396 words) | about 3 ms |
-| One thread, sustained | about 380 calls a second |
+| 40-turn call (396 words) | 3 to 4 ms |
+| One thread, sustained | about 290 calls a second |
 
 That is the engine alone. Importing also writes to the database and to storage:
-300 such calls took 4 to 5 seconds, so 100,000 take roughly 25 minutes. A 10 MB
-transcript takes around 15 seconds.
+300 calls took about 6 seconds, so 100,000 take roughly half an hour. A 10 MB
+transcript takes around 20 seconds.
 
 | Scale | Setup |
 |---|---|
@@ -123,6 +124,7 @@ transcript takes around 15 seconds.
 | `/health/ready` 503, `database` not ok | It cannot be reached | The log has the reason. Only `/calls/analyse` works until it is back |
 | 500s, and `too many clients` in the log | Each worker opens up to 30 connections, 33 with the shared rate limit | Raise `max_connections` in PostgreSQL, or run fewer workers |
 | `/health/ready` 503, `storage` not ok | Disk full or S3 denied | The log has the reason. Uploads fail; existing analyses can still be read |
+| Calls stuck in `pending` | The server stopped during the upload | Re-analyse the call. If that fails, the transcript was not stored: delete the call and upload it again |
 | Calls stuck in `failed` | Unparseable transcripts | `error` on the record explains why; the raw blob is retained for re-analysis |
 | Rising 429s | Rate limit reached | Raise `RATE_LIMIT_PER_MINUTE` |
 | `Shared rate limit unavailable` in the log | The limiter's database check failed or took over 2 s | Each worker limits on its own until it recovers |

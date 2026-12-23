@@ -218,7 +218,9 @@ Re-run the current engine over the stored transcript, for example
 
 ### `DELETE /api/v1/calls/{call_id}`  *(admin)*
 
-Permanently deletes the call and its stored blobs. **204**. Audited.
+Permanently deletes the call and its stored transcript. Audited. **204** means both
+are gone. **502** means the storage refused: the call is still there, so delete it
+again.
 
 ---
 
@@ -250,7 +252,7 @@ should move to a normalised signals table — see [ROADMAP.md](ROADMAP.md).
 
 One row per call, flattened for a spreadsheet or CRM import. Accepts `band`,
 `owner`, `min_score`, `created_after`. Audited. Text a spreadsheet would run as
-a formula gets a leading `'`.
+a formula gets a `'` in front, also after a semicolon, tab or line break inside a cell.
 
 Capped at 10,000 rows, newest first, because every row carries its full
 analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`:
@@ -268,7 +270,7 @@ export. `limit` 1–500.
 | Endpoint | Purpose |
 |---|---|
 | `GET /health/live` | Liveness. Touches no dependencies. Use for restart probes. |
-| `GET /health/ready`, `GET /health` | Readiness. Checks database and storage; **503** when unhealthy, with the reason in the log. Use for load-balancer probes. |
+| `GET /health/ready`, `GET /health` | Readiness. Checks database and storage; **503** when one fails or does not answer within a few seconds, with the reason in the log. Use for load-balancer probes. |
 | `GET /metrics` | [Prometheus metrics](OPERATIONS.md#logs-and-metrics). 404 when `METRICS_ENABLED=false`. |
 | `GET /` | Service metadata |
 

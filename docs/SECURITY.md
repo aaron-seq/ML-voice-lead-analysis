@@ -7,7 +7,7 @@
 | Authentication | Static API keys, hashed in memory and compared in constant time |
 | Authorisation | Three ordered roles: viewer < analyst < admin |
 | Rate limiting | 120 requests a minute per key, over a rolling window, when authentication is on |
-| Input | Request bodies are bounded before parsing; every field is validated |
+| Input | The key is checked before a request body is read; bodies are bounded; every field is validated |
 | SQL injection | Parameterised queries; sorting is restricted to a list of columns |
 | Path traversal | Blob keys are made on the server from the call id and checked against the storage root |
 | Browser | CSP, `X-Frame-Options`, nosniff and referrer policy, HSTS in production; an explicit list of origins, with `*` refused in production |

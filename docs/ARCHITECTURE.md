@@ -49,10 +49,10 @@ sequenceDiagram
 
     C->>M: POST /api/v1/calls/upload
     M->>R: request id, body size limit
-    R->>R: check API key, role and rate limit
+    R->>R: check API key, read body, check role and rate limit
     R->>I: ingest(content, title, principal)
-    I->>B: put transcripts/{id}
     I->>D: INSERT call (pending), COMMIT
+    I->>B: put transcripts/{id}
     I->>E: analyse_text(raw), in a worker thread
     alt transcript is usable
         E-->>I: Transcript + CallAnalysis
