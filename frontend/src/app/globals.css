@@ -241,6 +241,7 @@ code {
   align-items: start;
 }
 
+/* page.tsx uses the same breakpoint to bring an opened call into view. */
 @media (max-width: 900px) {
   .split {
     grid-template-columns: 1fr;
@@ -366,6 +367,12 @@ code {
   gap: 2px;
 }
 
+/* The delay keeps a fast answer from flickering. */
+.rows[aria-busy='true'] {
+  opacity: 0.5;
+  transition: opacity 0.1s 0.15s;
+}
+
 .row {
   width: 100%;
   text-align: left;
@@ -414,6 +421,7 @@ code {
 .pager button,
 .detail-actions button,
 .dropzone button,
+.notice button,
 button.primary {
   border: 1px solid var(--border);
   background: var(--surface-2);
@@ -522,9 +530,13 @@ button:disabled {
   margin-bottom: 12px;
 }
 
-.detail-header h1 {
+.detail h1 {
   font-size: 20px;
   font-weight: 650;
+}
+
+.detail > h1 {
+  margin-bottom: 12px;
 }
 
 .detail-meta {
@@ -566,6 +578,11 @@ button:disabled {
 
 .notice p {
   margin: 4px 0 0;
+}
+
+.notice > button,
+.notice .detail-actions {
+  margin-top: 8px;
 }
 
 .notice ul {

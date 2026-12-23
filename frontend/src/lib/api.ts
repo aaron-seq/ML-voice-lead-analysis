@@ -46,60 +46,59 @@ interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-/** Send a request and return the raw response, or throw an `ApiError`. */
-async function send(path: string, options: RequestOptions = {}): Promise<Response> {
-  const { timeoutMs = 30_000, headers, ...rest } = options;
+async function toApiError(response: Response): Promise<ApiError> {
+  const requestId = response.headers.get('X-Request-ID');
+  let code = `http_${response.status}`;
+  let message = response.statusText || 'Request failed';
+  let context: Record<string, unknown> = {};
+  try {
+    const body = await response.json();
+    code = body.code ?? code;
+    message = body.message ?? message;
+    context = body.context ?? {};
+  } catch {
+    // Non-JSON error body (a proxy error page, say). Keep the status text.
+  }
+  return new ApiError(message, response.status, code, context, requestId);
+}
 
-  // Without a timeout a hung backend leaves the UI spinning forever.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** Send a request and `read` the response, or throw an `ApiError`. */
+async function send<T>(
+  path: string,
+  options: RequestOptions,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
+  const { timeoutMs = 30_000, headers, ...rest } = options;
 
   const requestHeaders: Record<string, string> = { ...(headers as object) };
   if (API_KEY) requestHeaders['X-API-Key'] = API_KEY;
 
-  let response: Response;
+  // Without a timeout a hung backend leaves the UI spinning forever. `read` runs
+  // under it too, because a response can also stall after its headers.
+  const signal = AbortSignal.timeout(timeoutMs);
   try {
-    response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetch(`${BASE_URL}${path}`, {
       ...rest,
       headers: requestHeaders,
-      signal: controller.signal,
+      signal,
     });
+    if (!response.ok) throw await toApiError(response);
+    return await read(response);
   } catch (err) {
-    clearTimeout(timer);
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError('The request timed out.', 0, 'timeout');
-    }
+    if (err instanceof ApiError) throw err;
+    if (signal.aborted) throw new ApiError('The request timed out.', 0, 'timeout');
     throw new ApiError(
       `Could not reach the API at ${BASE_URL}. Is the backend running?`,
       0,
       'network_error',
     );
   }
-  clearTimeout(timer);
-
-  if (!response.ok) {
-    const requestId = response.headers.get('X-Request-ID');
-    let code = `http_${response.status}`;
-    let message = response.statusText || 'Request failed';
-    let context: Record<string, unknown> = {};
-    try {
-      const body = await response.json();
-      code = body.code ?? code;
-      message = body.message ?? message;
-      context = body.context ?? {};
-    } catch {
-      // Non-JSON error body (a proxy error page, say). Keep the status text.
-    }
-    throw new ApiError(message, response.status, code, context, requestId);
-  }
-
-  return response;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const response = await send(path, options);
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return send(path, options, async (response) =>
+    response.status === 204 ? (undefined as T) : ((await response.json()) as T),
+  );
 }
 
 function buildQuery(filters: CallFilters): string {
@@ -173,13 +172,14 @@ export const api = {
    * Fetched rather than linked: a plain `<a href>` cannot send the API key, so
    * the export returned 401 on every deployment with authentication on.
    */
-  async exportCsv(): Promise<{ csv: Blob; truncated: boolean }> {
-    const response = await send(`${API_PREFIX}/export/calls.csv`, {
-      timeoutMs: 120_000,
-    });
-    return {
-      csv: await response.blob(),
-      truncated: response.headers.get('X-Export-Truncated') === 'true',
-    };
+  exportCsv(): Promise<{ csv: Blob; truncated: boolean }> {
+    return send(
+      `${API_PREFIX}/export/calls.csv`,
+      { timeoutMs: 120_000 },
+      async (response) => ({
+        csv: await response.blob(),
+        truncated: response.headers.get('X-Export-Truncated') === 'true',
+      }),
+    );
   },
 };

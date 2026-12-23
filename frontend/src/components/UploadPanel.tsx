@@ -11,7 +11,15 @@ import { ErrorNotice } from './ui/ErrorNotice';
 
 const ACCEPTED = '.txt,.json,.vtt,.srt,.md';
 
-export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }) {
+export function UploadPanel({
+  onUploaded,
+  onFinished,
+}: {
+  /** Called with the new call, unless the user has left this view by then. */
+  onUploaded: (id: string) => void;
+  /** Called after every attempt: a transcript that fails is stored as well. */
+  onFinished: () => void;
+}) {
   const [mode, setMode] = useState<'file' | 'paste'>('file');
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -19,19 +27,20 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
 
   async function submit(fn: () => Promise<{ id: string }>) {
     setBusy(true);
     setError(null);
     try {
       const call = await fn();
-      setTitle('');
-      setText('');
-      onUploaded(call.id);
+      // Null once this view is closed. Then leave the user where they are.
+      if (panelRef.current) onUploaded(call.id);
     } catch (err) {
       setError(err as ApiError);
     } finally {
       setBusy(false);
+      onFinished();
     }
   }
 
@@ -53,7 +62,11 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
   };
 
   return (
-    <section className="panel upload-panel" aria-labelledby="upload-heading">
+    <section
+      ref={panelRef}
+      className="panel upload-panel"
+      aria-labelledby="upload-heading"
+    >
       <header className="panel-header">
         <h2 id="upload-heading">Add a call</h2>
         <p className="panel-sub">

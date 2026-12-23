@@ -24,6 +24,7 @@ export function PipelineOverview() {
   const [data, setData] = useState<PipelineAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<ApiError | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -48,15 +49,19 @@ export function PipelineOverview() {
   }
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     api
       .analytics(30)
       .then(setData)
       .catch((err) => setError(err as ApiError))
       .finally(() => setLoading(false));
-  }, []);
+  }, [attempt]);
 
   if (loading) return <Spinner label="Loading analytics…" />;
-  if (error) return <ErrorNotice error={error} />;
+  if (error) {
+    return <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
   if (!data) return null;
 
   if (data.total_calls === 0) {

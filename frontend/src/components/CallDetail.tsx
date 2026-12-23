@@ -8,7 +8,7 @@
  * their answer in the first screenful.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ApiError, api } from '@/lib/api';
 import {
@@ -62,7 +62,7 @@ export function CallDetailView({
   onDeleted,
 }: {
   callId: string;
-  /** Called after a re-analysis, whose new band the call list must show. */
+  /** Called after a re-analysis, whose new band or status the list must show. */
   onChanged?: () => void;
   onDeleted?: () => void;
 }) {
@@ -70,7 +70,9 @@ export function CallDetailView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,15 +95,22 @@ export function CallDetailView({
     return () => {
       cancelled = true;
     };
-  }, [callId]);
+  }, [callId, attempt]);
+
+  // Focus is on something around the heading, not on a control, when a button was
+  // disabled or removed while it had focus, or when the page moved it here.
+  useEffect(() => {
+    if (!busy && document.activeElement?.contains(headingRef.current)) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy, loading]);
 
   async function handleReanalyse() {
     setBusy(true);
     try {
-      await api.reanalyse(callId);
+      await api.reanalyse(callId).finally(onChanged);
       setCall(await api.getCall(callId, true));
       setError(null);
-      onChanged?.();
     } catch (err) {
       setError(err as ApiError);
     } finally {
@@ -124,45 +133,59 @@ export function CallDetailView({
   }
 
   if (loading) return <Spinner label="Loading call…" />;
-  if (error && !call) return <ErrorNotice error={error} />;
+  if (error && !call) {
+    return <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
   if (!call) return null;
 
   const { analysis } = call;
+  const failed = call.status === 'failed';
+  const heading = (
+    <h1 ref={headingRef} tabIndex={-1}>
+      {call.title}
+    </h1>
+  );
+  const actions = (
+    <div className="detail-actions">
+      <button type="button" onClick={handleReanalyse} disabled={busy}>
+        {busy ? 'Working…' : failed || !analysis ? 'Retry analysis' : 'Re-analyse'}
+      </button>
+      <button
+        type="button"
+        className="danger"
+        onClick={handleDelete}
+        disabled={busy}
+      >
+        Delete
+      </button>
+    </div>
+  );
 
-  if (call.status === 'failed') {
+  if (failed || !analysis) {
     return (
       <div className="detail">
-        <h1>{call.title}</h1>
-        {error && <ErrorNotice error={error} />}
-        <div className="notice notice-critical" role="alert">
-          <strong>Analysis failed.</strong> {call.error ?? 'Unknown error.'}
-          <p>
-            The original transcript is still stored. Fix the source and
-            re-analyse, or delete the call.
-          </p>
-          <div className="detail-actions">
-            <button type="button" onClick={handleReanalyse} disabled={busy}>
-              {busy ? 'Working…' : 'Retry analysis'}
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={handleDelete}
-              disabled={busy}
-            >
-              Delete
-            </button>
+        {heading}
+        {/* A retry that fails for the stored reason has nothing to add to it. */}
+        {error && error.message !== call.error && <ErrorNotice error={error} />}
+        {failed ? (
+          <div className="notice notice-critical" role="alert">
+            <strong>Analysis failed.</strong> {call.error ?? 'Unknown error.'}
+            <p>
+              A retry runs the same stored transcript again. If the transcript
+              itself is wrong, upload a corrected file and delete this call.
+            </p>
+            {actions}
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!analysis) {
-    return (
-      <div className="detail">
-        <h1>{call.title}</h1>
-        <p className="muted">This call has not been analysed yet.</p>
+        ) : (
+          <div className="notice notice-warning">
+            <strong>Not analysed yet.</strong>
+            <p>
+              If this does not change, the server stopped during the analysis.
+              Retry it, or delete the call.
+            </p>
+            {actions}
+          </div>
+        )}
       </div>
     );
   }
@@ -185,7 +208,7 @@ export function CallDetailView({
 
       <header className="detail-header">
         <div>
-          <h1>{call.title}</h1>
+          {heading}
           <p className="detail-meta">
             <BandBadge band={analysis.lead_score.band} score={analysis.lead_score.score} />
             <span>{OUTCOME_LABEL[analysis.outcome.label]}</span>
@@ -194,19 +217,7 @@ export function CallDetailView({
             {call.owner && <span>Owner: {call.owner}</span>}
           </p>
         </div>
-        <div className="detail-actions">
-          <button type="button" onClick={handleReanalyse} disabled={busy}>
-            {busy ? 'Working…' : 'Re-analyse'}
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={handleDelete}
-            disabled={busy}
-          >
-            Delete
-          </button>
-        </div>
+        {actions}
       </header>
 
       {analysis.metadata.warnings.length > 0 && (
