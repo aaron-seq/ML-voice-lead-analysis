@@ -258,6 +258,24 @@ class TestResponseLatency:
         assert result.prospect_response_latency_s is None
         assert result.rep_response_latency_s == pytest.approx(2.0)
 
+    def test_a_listening_sound_during_a_long_turn_is_not_the_last_word(self):
+        """Measured from the "mm-hm", the rep's 1 s pause was missed, and the
+        prospect was said to have taken 12.6 s to go on."""
+        result = analyse(
+            ("00:00.000", "00:20.000", "Prospect: We have been struggling with this."),
+            ("00:08.000", "00:08.400", "Rep: Mm-hm."),
+            ("00:21.000", "00:25.000", "Rep: What have you tried so far?"),
+        )
+        assert result.rep_response_latency_s == pytest.approx(1.0)
+        assert result.prospect_response_latency_s is None
+
+        result = analyse(
+            ("00:00.000", "00:20.000", "Prospect: We have been struggling with this."),
+            ("00:08.000", "00:08.400", "Rep: Mm-hm."),
+            ("00:21.000", "00:25.000", "Prospect: And it keeps getting worse."),
+        )
+        assert result.prospect_response_latency_s is None
+
     def test_overlaps_do_not_become_negative_latency(self):
         result = analyse(
             ("00:00:00.000", "00:00:10.000", "Rep: So the way the pricing works"),

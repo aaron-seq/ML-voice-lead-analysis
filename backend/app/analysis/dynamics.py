@@ -389,17 +389,19 @@ def _latencies(turns: list[Turn]) -> tuple[float | None, float | None]:
     rep_gaps: list[float] = []
     prospect_gaps: list[float] = []
 
-    for previous, current in pairwise(turns):
-        if previous.role is current.role:
-            continue
+    # Whoever stopped talking last. Not simply the turn before: a "mm-hm" said
+    # during a long turn ends well before the turn it was said over.
+    previous = turns[0]
+    for current in turns[1:]:
         gap = current.start_s - previous.end_s
         # Negative gaps are overlaps, counted separately; long ones are holds.
-        if gap < 0 or gap > _MAX_PLAUSIBLE_GAP_S:
-            continue
-        if current.role is SpeakerRole.REP:
-            rep_gaps.append(gap)
-        elif current.role is SpeakerRole.PROSPECT:
-            prospect_gaps.append(gap)
+        if previous.role is not current.role and 0 <= gap <= _MAX_PLAUSIBLE_GAP_S:
+            if current.role is SpeakerRole.REP:
+                rep_gaps.append(gap)
+            elif current.role is SpeakerRole.PROSPECT:
+                prospect_gaps.append(gap)
+        if current.end_s > previous.end_s:
+            previous = current
 
     return _mean(rep_gaps), _mean(prospect_gaps)
 
