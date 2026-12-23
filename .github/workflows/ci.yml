@@ -273,9 +273,10 @@ jobs:
             sleep 1
           done
           curl -sf localhost:8000/health/ready | tee /dev/stderr | grep -q '"status":"healthy"'
-          curl -sf "localhost:8000/api/v1/calls?page_size=5" | grep -q '"lead_band"'
-          curl -sf localhost:8000/api/v1/analytics/pipeline | grep -q 'band_breakdown'
-          curl -sf localhost:8000/api/v1/export/calls.csv | head -1 | grep -q 'lead_score'
+          # Values, not key names: every example must have been analysed.
+          curl -sf localhost:8000/api/v1/calls | jq -e '[.items[] | select(.lead_band)] | length == 6'
+          curl -sf localhost:8000/api/v1/analytics/pipeline | jq -e '.analysed_calls == 6 and .failed_calls == 0'
+          curl -sf localhost:8000/api/v1/export/calls.csv | grep -c ',hot,'
 
           # Analyse through HTTP, not just the CLI: the import above runs in a
           # separate process, so without this the server under test has never
@@ -283,10 +284,17 @@ jobs:
           curl -sf -X POST localhost:8000/api/v1/calls \
             -H 'Content-Type: application/json' \
             -d '{"title":"smoke","transcript":"Rep: Hi, can I ask how you handle pipelines today?\nProspect: It is a mess, we have budget approved and need this by March.\nRep: Shall we book a follow up on Tuesday?\nProspect: Yes, Tuesday works."}' \
-            | tee /dev/stderr | grep -q '"lead_band"'
+            | jq -e '.analysis.outcome.label == "meeting_booked" and .lead_band != "disqualified"'
 
           # Declared metrics must render on a cold worker too, so assert both:
           # the name is always exposed, and a real analysis moved the counter.
           curl -sf localhost:8000/metrics | tee /tmp/metrics.txt | grep -q '# TYPE callsense_analyses_total counter'
           grep -q '^callsense_analyses_total{' /tmp/metrics.txt
           grep -q 'callsense_conversation_dynamics_total' /tmp/metrics.txt
+
+      # `pip install ./backend` was broken for a while because nothing ran it.
+      - name: Install as a package, away from the checkout
+        run: |
+          python -m venv /tmp/package && /tmp/package/bin/pip install -q ./backend
+          cd /tmp && /tmp/package/bin/callsense analyse \
+            "$GITHUB_WORKSPACE/examples/transcripts/northwind-discovery.txt"
