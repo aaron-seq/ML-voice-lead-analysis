@@ -191,6 +191,16 @@ class TestTypographicApostrophes:
 # -- Signals and objections ----------------------------------------------
 
 
+def signals_in(said: str) -> set[SignalType]:
+    transcript = infer_roles(parse_transcript(f"Rep: And you?\nProspect: {said}\n"))
+    return {s.type for s in detect_signals(transcript)}
+
+
+def objections_in(said: str) -> set[ObjectionCategory]:
+    transcript = infer_roles(parse_transcript(f"Rep: And you?\nProspect: {said}\n"))
+    return {o.category for o in detect_objections(transcript)}
+
+
 class TestSignals:
     def test_detects_core_qualification_signals(self, qualified_transcript):
         found = {s.type for s in detect_signals(qualified_transcript)}
@@ -205,6 +215,41 @@ class TestSignals:
         signals = {s.type: s for s in detect_signals(transcript)}
         authority = signals.get(SignalType.AUTHORITY)
         assert authority is None or authority.strength < 0.6
+
+    @pytest.mark.parametrize(
+        ("said", "signal"),
+        [
+            ("No, I'm the decision maker.", SignalType.AUTHORITY),
+            ("no I'm the decision maker", SignalType.AUTHORITY),
+            ("No... my decision.", SignalType.AUTHORITY),
+            ("Oh, no - my decision.", SignalType.AUTHORITY),
+            ("No problem. We have budget approved.", SignalType.BUDGET),
+            ("No problem, we have budget approved.", SignalType.BUDGET),
+            ("no worries budget approved", SignalType.BUDGET),
+            ("Not really. Budget approved last week.", SignalType.BUDGET),
+            ("We can't wait; we have budget.", SignalType.BUDGET),
+        ],
+    )
+    def test_negation_ends_with_the_statement(self, said, signal):
+        assert signal in signals_in(said)
+
+    @pytest.mark.parametrize(
+        ("said", "signal"),
+        [
+            ("We haven't got budget approved.", SignalType.BUDGET),
+            ("We hadn't budget approved.", SignalType.BUDGET),
+            ("It hasn't got budget approved.", SignalType.BUDGET),
+            ("We have no IT budget approved.", SignalType.BUDGET),
+            ("There is no, um, budget approved.", SignalType.BUDGET),
+            ("We don't... have budget approved.", SignalType.BUDGET),
+            ("It's not, you know, my decision.", SignalType.AUTHORITY),
+            ("It's not, I think, my decision.", SignalType.AUTHORITY),
+            ("No, it's not my decision.", SignalType.AUTHORITY),
+            ("Not Q3.5 budget approved.", SignalType.BUDGET),
+        ],
+    )
+    def test_negation_holds_within_a_statement(self, said, signal):
+        assert signal not in signals_in(said)
 
     def test_prospect_statements_outweigh_rep_statements(self):
         """The same phrase means more from the buyer than from the seller."""
@@ -227,6 +272,35 @@ class TestSignals:
 
 
 class TestObjections:
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Honestly it's not too expensive for us.",
+            "It isn't too expensive.",
+            "I don't think it's too expensive.",
+            "We have no security concerns at all.",
+            "We don't already have a tool.",
+        ],
+    )
+    def test_a_denied_objection_is_not_an_objection(self, said):
+        assert objections_in(said) == set()
+
+    @pytest.mark.parametrize(
+        ("said", "category"),
+        [
+            ("No, it's too expensive.", ObjectionCategory.PRICE),
+            ("no it's too expensive", ObjectionCategory.PRICE),
+            ("I don't know, it's too expensive.", ObjectionCategory.PRICE),
+            ("not really it's too expensive", ObjectionCategory.PRICE),
+            ("Not for us, too expensive.", ObjectionCategory.PRICE),
+            ("Why not? Too expensive.", ObjectionCategory.PRICE),
+            ("We don't have the bandwidth.", ObjectionCategory.TIMING),
+            ("I can't until I run it by legal.", ObjectionCategory.AUTHORITY),
+        ],
+    )
+    def test_a_nearby_negator_does_not_hide_an_objection(self, said, category):
+        assert category in objections_in(said)
+
     def test_detects_price_objection(self):
         transcript = infer_roles(parse_transcript(OBJECTION_CALL))
         categories = {o.category for o in detect_objections(transcript)}

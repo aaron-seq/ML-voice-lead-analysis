@@ -8,7 +8,7 @@
     "backend/tests/golden/cases/send-me-brush-off.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
-      "score": 0.0
+      "score": 8.5
     },
     "backend/tests/golden/cases/third-party-rejection-then-booking.txt": {
       "band": "hot",

@@ -193,7 +193,12 @@ Guidelines:
 - Phrases match on token sequences with word boundaries, so `cost` will not fire
   inside `costume`.
 - One skipped function word is tolerated: `send over` matches "send it over".
-- Negation is handled automatically — do not add negated variants as signals.
+- Negation is handled automatically — do not add negated variants as signals. A
+  negator reaches three words forward and stops at the end of its sentence. A
+  "no" that answers a question ("no, I'm the decision maker") negates nothing.
+- An objection survives a negator unless it is listed in `_DENIABLE_OBJECTIONS`
+  in `signals.py`: "not too expensive" is no objection, but "we don't have the
+  bandwidth" is.
 - Add a test in `tests/unit/test_analysis.py` alongside any new phrase.
 - `TestLexiconHygiene` fails the build if a phrase appears under two signal
   types, because the resulting strength would depend on dictionary ordering.

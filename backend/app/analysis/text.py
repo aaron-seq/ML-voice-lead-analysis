@@ -24,14 +24,26 @@ _CONTRACTIONS = {
 }
 
 
+def _fold(text: str) -> str:
+    return text.translate(_APOSTROPHES).lower()
+
+
 def tokenize(text: str) -> list[str]:
     """Lower-cased word tokens with apostrophes stripped.
 
     Apostrophes are removed rather than split so that "don't" -> "dont" matches
     the negator list, which stores the collapsed forms.
     """
-    normalised = text.translate(_APOSTROPHES).lower()
-    return [t.replace("'", "") for t in _WORD_RE.findall(normalised)]
+    return [t.replace("'", "") for t in _WORD_RE.findall(_fold(text))]
+
+
+def find_words(text: str) -> list[re.Match[str]]:
+    """The matches behind ``tokenize``, for callers that need the text between.
+
+    Offsets refer to each match's ``string``, not to ``text``: lower-casing can
+    change the length.
+    """
+    return list(_WORD_RE.finditer(_fold(text)))
 
 
 def split_sentences(text: str) -> list[str]:
