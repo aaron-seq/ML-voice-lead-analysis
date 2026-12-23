@@ -117,9 +117,9 @@ flowchart TB
     A1 & A2 -.-> LOG
 ```
 
-Note that metrics and rate limits are **per worker** — each worker keeps its own
-counters, so Prometheus should treat them as separate targets. See
-[OPERATIONS.md](OPERATIONS.md).
+Note that metrics are **per worker** — each worker keeps its own counters, so
+Prometheus should treat them as separate targets. Rate limits are too, unless
+`RATE_LIMIT_BACKEND=postgres`. See [OPERATIONS.md](OPERATIONS.md).
 
 ## Data flow: where a transcript ends up
 
@@ -236,10 +236,9 @@ dependency (~80 lines for the three metric types actually needed). Request
 metrics are labelled on the matched **route template**, never the request path —
 a path label would mint a new time series per call id.
 
-Values are per worker process, exactly like the rate limiter. That is correct
-for Prometheus scraping each worker as its own target and misleading if you
-expect a global total from one load-balanced scrape, so it is documented rather
-than glossed over.
+Values are per worker process. That is correct for Prometheus scraping each
+worker as its own target and misleading if you expect a global total from one
+load-balanced scrape, so it is documented rather than glossed over.
 
 `METRICS_ENABLED=false` returns 404. A test asserts that, because the setting
 previously existed and did nothing.

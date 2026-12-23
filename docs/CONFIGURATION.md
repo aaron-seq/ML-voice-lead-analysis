@@ -51,6 +51,7 @@ so keys cannot be logged or persisted by accident.
 |---|---|---|
 | `AUTH_ENABLED` | `false` | Forced true in staging/production |
 | `API_KEYS` | — | Comma-separated `key:role` pairs |
+| `RATE_LIMIT_BACKEND` | `memory` | `memory` limits per process, `postgres` across all workers |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per principal. `0` disables |
 
 There is deliberately **no `SECRET_KEY`**. Authentication compares API keys as

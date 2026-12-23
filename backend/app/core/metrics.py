@@ -5,10 +5,10 @@ three metric types and about eighty lines, and the runtime dependency list is
 short on purpose (see docs/ARCHITECTURE.md).
 
 Scope and honesty: these counters live in the worker process. With N uvicorn
-workers a scrape hits one of them, so values are per-worker, exactly like the
-rate limiter. That is fine for Prometheus (each worker is its own target if you
-expose them separately) and misleading if you expect a global total from a
-single load-balanced scrape. Documented rather than papered over.
+workers a scrape hits one of them, so values are per-worker. That is fine for
+Prometheus (each worker is its own target if you expose them separately) and
+misleading if you expect a global total from a single load-balanced scrape.
+Documented rather than papered over.
 
 Label cardinality is controlled by using the *route template*
 (``/api/v1/calls/{call_id}``) rather than the request path, which would mint a

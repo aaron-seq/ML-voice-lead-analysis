@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import math
 import secrets
 import time
 from collections import defaultdict, deque
@@ -136,17 +137,15 @@ def generate_api_key() -> str:
 class SlidingWindowRateLimiter:
     """Per-principal request budget over a rolling 60-second window.
 
-    In-process, so each worker enforces its own budget -- with N workers the
-    effective limit is N x the configured value. Documented rather than
-    hidden; a shared Redis limiter is on the roadmap and the interface here
-    is what it would implement.
+    In-process, so N workers together allow N x the configured value.
+    ``app.core.rate_limit`` has the limiter that shares one budget.
     """
 
     def __init__(self, limit_per_minute: int) -> None:
         self._limit = limit_per_minute
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
-    def check(self, principal_id: str) -> None:
+    async def check(self, principal_id: str) -> None:
         if self._limit <= 0:
             return
 
@@ -157,12 +156,16 @@ class SlidingWindowRateLimiter:
             window.popleft()
 
         if len(window) >= self._limit:
-            retry_after = max(1, int(60 - (now - window[0])))
-            raise RateLimitError(
-                f"Rate limit of {self._limit} requests/minute exceeded.",
-                retry_after_seconds=retry_after,
-            )
+            raise rate_limit_exceeded(self._limit, window[0] + 60.0 - now)
         window.append(now)
 
     def reset(self) -> None:
         self._hits.clear()
+
+
+def rate_limit_exceeded(limit: int, wait_s: float) -> RateLimitError:
+    # Rounded up: a client that waits exactly this long must be let in.
+    return RateLimitError(
+        f"Rate limit of {limit} requests/minute exceeded.",
+        retry_after_seconds=min(60, max(1, math.ceil(wait_s))),
+    )

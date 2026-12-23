@@ -69,6 +69,8 @@ export DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/callsense
 Tables are created at startup. For schema changes against a populated
 production database, introduce Alembic — see [OPERATIONS.md](OPERATIONS.md).
 
+`RATE_LIMIT_BACKEND=postgres` makes all workers share one rate limit.
+
 ## Object storage
 
 Local filesystem by default. For multi-instance deployments use S3 so every

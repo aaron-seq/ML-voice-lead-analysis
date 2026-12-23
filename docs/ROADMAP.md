@@ -79,7 +79,6 @@ Only worth doing once Phases 1–3 have users.
 | **Normalised signals table** | Removes the analytics scaling limit documented in `API.md` |
 | **SSO / OIDC** | Replaces static API keys |
 | **Row-level tenancy** | Per-team data isolation |
-| **Shared rate limiting** | Redis-backed; the current limiter is per-process |
 | **Retention policies** | Automatic purge — recorded customer conversations are regulated data |
 | **PII redaction** | Detect and mask card numbers, emails, addresses before storage |
 

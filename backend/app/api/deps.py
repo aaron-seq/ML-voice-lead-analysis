@@ -48,8 +48,7 @@ async def get_principal(
     registry: ApiKeyRegistry = request.app.state.api_keys
     principal = registry.resolve(x_api_key)
 
-    limiter = request.app.state.rate_limiter
-    limiter.check(principal.id)
+    await request.app.state.rate_limiter.check(principal.id)
 
     return _record(request, principal)
 

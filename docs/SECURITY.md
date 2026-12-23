@@ -28,8 +28,8 @@ Be clear-eyed about this before deploying.
   SSO/OIDC is Phase 4 on the [roadmap](ROADMAP.md).
 - **No encryption at rest** beyond what your database and object store provide.
   S3 writes use SSE-S3; SQLite files are not encrypted.
-- **Rate limiting is per process.** With N workers the effective limit is N×.
-  A shared Redis limiter is on the roadmap.
+- **Rate limiting is per process by default**, so N workers allow N× the limit.
+  `RATE_LIMIT_BACKEND=postgres` [shares one](adr/0007-shared-rate-limit-in-postgresql.md).
 - **No PII detection or redaction.** Transcripts are stored as supplied. If your
   calls contain card numbers or health information, that data lands in your
   database unmodified.

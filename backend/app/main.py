@@ -28,6 +28,7 @@ from app.api.routers import analytics, calls, system
 from app.core.config import Environment, Settings, get_settings
 from app.core.errors import CallSenseError
 from app.core.logging import configure_logging
+from app.core.rate_limit import PostgresRateLimiter
 from app.core.security import ApiKeyRegistry, SlidingWindowRateLimiter
 from app.db.session import create_schema, dispose_engine, init_engine
 from app.storage.base import build_store
@@ -68,7 +69,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.blob_store = build_store(settings)
         app.state.engine = AnalysisEngine.from_settings(settings)
         app.state.api_keys = ApiKeyRegistry(settings.api_keys)
-        app.state.rate_limiter = SlidingWindowRateLimiter(
+        shared_limiter: PostgresRateLimiter | None = None
+        if settings.rate_limit_backend == "postgres":
+            shared_limiter = PostgresRateLimiter(
+                settings.rate_limit_per_minute, settings.database_url
+            )
+            await shared_limiter.create_table()
+        app.state.rate_limiter = shared_limiter or SlidingWindowRateLimiter(
             settings.rate_limit_per_minute
         )
 
@@ -87,6 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.info("Startup complete")
         yield
 
+        if shared_limiter:
+            await shared_limiter.close()
         await dispose_engine()
         logger.info("Shutdown complete")
 
