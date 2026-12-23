@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.config import Environment, Settings
+from app.core.config import Environment, Settings, default_data_dir
 from app.core.errors import (
     AuthenticationError,
     AuthorizationError,
@@ -105,6 +105,20 @@ class TestSettingsInvariants:
         settings = Settings(environment=Environment.LOCAL)
         assert settings.auth_enabled is False
         assert settings.database_url.startswith("sqlite")
+
+    def test_a_checkout_keeps_its_data_in_the_repository(self, tmp_path):
+        backend = tmp_path / "repo" / "backend"
+        backend.mkdir(parents=True)
+        (backend / "pyproject.toml").touch()
+        assert default_data_dir(backend) == tmp_path / "repo" / "data"
+
+    def test_an_installed_package_keeps_its_data_out_of_the_interpreter(
+        self, tmp_path, monkeypatch
+    ):
+        """`pip install ./backend` put the database in lib/python3.11/data."""
+        monkeypatch.chdir(tmp_path)
+        site_packages = tmp_path / "venv" / "lib" / "python3.11" / "site-packages"
+        assert default_data_dir(site_packages) == tmp_path / "data"
 
     def test_production_forces_auth_on(self):
         settings = Settings(

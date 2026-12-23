@@ -31,7 +31,19 @@ class StorageBackend(StrEnum):
     S3 = "s3"
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+def default_data_dir(source_root: Path) -> Path:
+    """Where the default database and blobs live, given the parent of ``app/``.
+
+    ``<repo>/data`` in a checkout, which includes an editable install. A regular
+    install has no repository around it -- the same arithmetic would put
+    customer data inside the Python installation -- so it uses ``./data``.
+    """
+    if (source_root / "pyproject.toml").is_file():
+        return source_root.parent / "data"
+    return Path.cwd() / "data"
+
+
+DATA_DIR = default_data_dir(Path(__file__).resolve().parents[2])
 
 
 class Settings(BaseSettings):
@@ -69,14 +81,14 @@ class Settings(BaseSettings):
 
     # -- Persistence ------------------------------------------------------
     database_url: str = Field(
-        f"sqlite+aiosqlite:///{REPO_ROOT / 'data' / 'callsense.db'}",
+        f"sqlite+aiosqlite:///{DATA_DIR / 'callsense.db'}",
         description="Async SQLAlchemy URL. Postgres: postgresql+asyncpg://...",
     )
     db_echo: bool = False
 
     # -- Blob storage -----------------------------------------------------
     storage_backend: StorageBackend = StorageBackend.LOCAL
-    storage_local_path: Path = REPO_ROOT / "data" / "blobs"
+    storage_local_path: Path = DATA_DIR / "blobs"
     s3_bucket: str | None = None
     s3_prefix: str = "callsense/"
     aws_region: str = "us-east-1"
