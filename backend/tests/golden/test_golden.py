@@ -17,7 +17,8 @@ When a change is supposed to move scores::
     pytest tests/golden --update-golden
 
 That rewrites ``expected.json``, and it refuses to record moved scores unless
-``ENGINE_VERSION`` was bumped in the same change. Stored analyses carry the
+``ENGINE_VERSION`` was bumped in the same change. CI checks the same thing against
+the base branch of a pull request, so editing the file by hand does not avoid it. Stored analyses carry the
 engine version that produced them, so a scoring change that keeps the old
 version number makes old and new results indistinguishable. The refusal turns
 that bump from something remembered into something enforced.
@@ -29,6 +30,8 @@ Adding a case needs no bump: drop a transcript into ``cases/`` (or
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -80,7 +83,8 @@ def _differs(old: dict, new: dict) -> bool:
     return (
         old["band"] != new["band"]
         or old["outcome"] != new["outcome"]
-        or abs(float(old["score"]) - float(new["score"])) > SCORE_TOLERANCE
+        # Rounded, because 73.8 - 73.7 is slightly more than 0.1 in floating point.
+        or round(abs(float(old["score"]) - float(new["score"])), 1) > SCORE_TOLERANCE
     )
 
 
@@ -155,4 +159,50 @@ def test_pinned_result_is_unchanged(path: Path, expected: dict) -> None:
         f"{_key(path)} changed: pinned {pinned}, now {actual}. If this change is "
         "intended, bump ENGINE_VERSION and run pytest tests/golden --update-golden "
         "so the movement appears in the diff."
+    )
+
+
+def _at_base(ref: str, path: Path) -> bytes | None:
+    """A file as it was at ``ref``, or None if it did not exist there."""
+    shown = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", f"{ref}:{_key(path)}"],
+        capture_output=True,
+        check=False,
+    )
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+@pytest.mark.skipif(not os.environ.get("GOLDEN_BASE"), reason="GOLDEN_BASE is not set")
+def test_moved_scores_came_with_a_newer_engine_version(expected: dict) -> None:
+    """Compare with the base branch, not with a file this change can edit.
+
+    CI sets ``GOLDEN_BASE``. To run it locally: ``GOLDEN_BASE=main pytest
+    tests/golden``.
+    """
+    ref = os.environ["GOLDEN_BASE"]
+    subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        check=True,
+        capture_output=True,
+    )
+    recorded = _at_base(ref, EXPECTED)
+    if recorded is None:
+        pytest.skip(f"no pinned scores at {ref}")
+    base = json.loads(recorded)
+
+    moved = [
+        key
+        for key, old in base["cases"].items()
+        # An edited transcript is a different call, so its score may move.
+        if key in expected["cases"]
+        and _at_base(ref, REPO_ROOT / key) == (REPO_ROOT / key).read_bytes()
+        and _differs(old, expected["cases"][key])
+    ]
+    assert not moved or _version(ENGINE_VERSION) > _version(base["engine_version"]), (
+        f"Scores moved since {ref} for {moved}, but ENGINE_VERSION is "
+        f"{ENGINE_VERSION} and was {base['engine_version']}. It has to go up."
     )

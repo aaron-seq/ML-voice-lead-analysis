@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # HEAD^1 is the base branch in a pull request
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -54,13 +55,6 @@ jobs:
         working-directory: backend
         run: mypy app
 
-      # A newly disclosed advisory in a pinned dependency should fail the build,
-      # not sit unnoticed. The as-merged dependency set carried 14 known
-      # vulnerabilities across 3 packages before this gate existed.
-      - name: Dependency audit
-        working-directory: backend
-        run: pip-audit -r requirements.txt -r requirements-dev.txt --strict
-
       - name: Security static analysis
         working-directory: backend
         run: bandit -q -r app
@@ -70,6 +64,9 @@ jobs:
       # coverage of the analysis engine regresses.
       - name: Test
         working-directory: backend
+        env:
+          # Moved golden scores need a newer ENGINE_VERSION than the base has.
+          GOLDEN_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
           pytest --cov=app --cov-report=term-missing --cov-report=xml \
                  --cov-fail-under=80
@@ -80,6 +77,14 @@ jobs:
       - name: Benchmarks
         working-directory: backend
         run: pytest tests/test_benchmarks.py -s -q
+
+      # A newly disclosed advisory in a pinned dependency should fail the build,
+      # not sit unnoticed. The as-merged dependency set carried 14 known
+      # vulnerabilities across 3 packages before this gate existed.
+      # After the tests, so an advisory published today does not hide their result.
+      - name: Dependency audit
+        working-directory: backend
+        run: pip-audit -r requirements.txt -r requirements-dev.txt --strict
 
       # Retrains the sentiment model on real data and re-runs the comparison
       # against the lexicon baseline. Non-blocking: it needs network access to
@@ -224,17 +229,18 @@ jobs:
 
       - name: Seed and boot
         run: |
+          (cd frontend && npm run build)  # in the foreground, so a failure stops here
           cd backend
           python -m app.cli.main import ../examples/transcripts
           uvicorn app.main:app --host 127.0.0.1 --port 8000 &
-          cd ../frontend && npm run build && npx next start -p 3000 &
+          (cd ../frontend && npx next start -p 3000) &
           for i in $(seq 1 60); do
             curl -sf localhost:3000 >/dev/null && \
             curl -sf localhost:8000/health/live >/dev/null && break
             sleep 2
           done
 
-      # WCAG 2.1 A/AA via axe-core, across every view in both colour schemes.
+      # WCAG 2.1 A/AA via axe-core, across every view, most in both colour schemes.
       # Fails the build on any violation.
       - name: axe-core audit
         run: cd frontend && node scripts/a11y-audit.mjs

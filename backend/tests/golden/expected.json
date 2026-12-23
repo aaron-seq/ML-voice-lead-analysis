@@ -10,6 +10,11 @@
       "outcome": "meeting_booked",
       "score": 0.0
     },
+    "backend/tests/golden/cases/just-above-warm.txt": {
+      "band": "warm",
+      "outcome": "information_requested",
+      "score": 49.2
+    },
     "backend/tests/golden/cases/like-i-told-the-other-vendor.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
@@ -30,6 +35,11 @@
       "outcome": "not_interested",
       "score": 59.5
     },
+    "backend/tests/golden/cases/penalties-reach-the-cap.txt": {
+      "band": "cold",
+      "outcome": "no_clear_outcome",
+      "score": 1.2
+    },
     "backend/tests/golden/cases/rejection-after-booking.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
@@ -44,6 +54,11 @@
       "band": "disqualified",
       "outcome": "not_interested",
       "score": 17.1
+    },
+    "backend/tests/golden/cases/rep-does-all-the-talking.txt": {
+      "band": "warm",
+      "outcome": "meeting_booked",
+      "score": 68.5
     },
     "backend/tests/golden/cases/rep-relays-rejection-then-day-agreed.txt": {
       "band": "cold",

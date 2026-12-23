@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from app.analysis import lexicons
+from app.analysis import lexicons, scoring
 from app.analysis.diarization import infer_roles
 from app.analysis.engine import AnalysisEngine
 from app.analysis.parsing import parse_transcript
@@ -337,6 +337,15 @@ class TestScoring:
 
 
 # -- Outcome, actions and summary ----------------------------------------
+
+
+class TestBandBoundaries:
+    @pytest.mark.parametrize("score, band", [
+        (72.0, LeadBand.HOT), (71.9, LeadBand.WARM),
+        (48.0, LeadBand.WARM), (47.9, LeadBand.COLD),
+    ])
+    def test_a_band_starts_exactly_at_its_threshold(self, score, band):
+        assert scoring._band(score) is band
 
 
 class TestOutcome:
@@ -874,6 +883,30 @@ class TestSupersededRejection:
         ))
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
         assert analysis.outcome.superseded_rejection is None
+
+    def test_taking_it_back_in_the_same_breath_counts(self, engine):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested. Hold on, though. Tuesday works.\n"
+        ))
+        assert analysis.outcome.superseded_rejection is not None
+
+    def test_the_plainest_refusal_is_the_one_quoted(self, engine):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: No, thank you.\nRep: May I ask why?\n"
+            "Prospect: We're not interested.\nRep: One quick look?\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.superseded_rejection.matched_phrase == "not interested"
+
+    def test_a_reversal_does_not_speak_for_the_prospect_who_still_refuses(self, engine):
+        analysis = analyse(engine, (
+            "Rep: Thanks both for joining.\n"
+            "Prospect A: We're not interested.\n"
+            "Prospect B: I'm not interested either.\n"
+            "Rep: Could I show you one thing?\n"
+            "Prospect A: Fine, Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
 
     def test_a_rep_confirming_the_opt_out_also_blocks_it(self, engine):
         analysis = analyse(engine, (
