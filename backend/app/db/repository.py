@@ -243,8 +243,11 @@ class CallRepository:
     def _apply_filters(self, stmt: Select, filters: CallFilter) -> Select:
         if filters.search:
             # ILIKE is Postgres-only; lower() works on both supported dialects.
-            pattern = f"%{filters.search.lower()}%"
-            stmt = stmt.where(func.lower(CallRecord.title).like(pattern))
+            stmt = stmt.where(
+                func.lower(CallRecord.title).contains(
+                    filters.search.lower(), autoescape=True
+                )
+            )
         if filters.bands:
             stmt = stmt.where(CallRecord.lead_band.in_([b.value for b in filters.bands]))
         if filters.statuses:
@@ -295,6 +298,10 @@ class CallRepository:
 
         column = SORTABLE.get(sort_by, CallRecord.created_at)
         order = column.desc() if sort_desc else column.asc()
+        if column.expression.nullable:
+            # Failed calls have no score: last on both databases, which disagree
+            # by default. Not for other columns, where it would rule out the index.
+            order = order.nulls_last()
 
         stmt = self._apply_filters(select(CallRecord), filters)
         # Tie-break on id so pagination is stable when the sort column has

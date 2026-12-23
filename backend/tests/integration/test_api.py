@@ -469,3 +469,48 @@ class TestTimestampsAreTimezoneAware:
         response = client.get(f"{API}/calls", params={bound: value})
         assert response.status_code == 200
         assert response.json()["pagination"]["total_items"] == matches
+
+
+class TestListingIsTheSameOnBothDatabases:
+    def test_calls_without_a_score_come_last(self, client):
+        """PostgreSQL put failed calls above the best leads."""
+        client.post(f"{API}/calls", json={"title": "bad", "transcript": "[inaudible]"})
+        create_call(client, QUALIFIED_CALL, "good")
+        create_call(client, REJECTION_CALL, "poor")
+
+        def titles(descending: str) -> list[str]:
+            query = f"sort_by=lead_score&sort_desc={descending}"
+            return [c["title"] for c in client.get(f"{API}/calls?{query}").json()["items"]]
+
+        assert titles("true") == ["good", "poor", "bad"]
+        assert titles("false") == ["poor", "good", "bad"]
+
+    @pytest.mark.parametrize("term", ["%", "_", "/"])
+    def test_search_is_literal(self, client, term):
+        create_call(client, title="Plain")
+        create_call(client, title=f"A {term} B")
+        items = client.get(f"{API}/calls", params={"search": term}).json()["items"]
+        assert [c["title"] for c in items] == [f"A {term} B"]
+
+
+class TestTagLimits:
+    """The same rules for JSON, the upload form and an edit."""
+
+    @staticmethod
+    def send(client, tags: list[str]):
+        call_id = create_call(client)["id"]
+        file = {"file": ("a.txt", QUALIFIED_CALL.encode(), "text/plain")}
+        return [
+            client.post(f"{API}/calls", json={
+                "title": "t", "transcript": QUALIFIED_CALL, "tags": tags}),
+            client.post(f"{API}/calls/upload", files=file, data={"tags": ",".join(tags)}),
+            client.patch(f"{API}/calls/{call_id}", json={"tags": tags}),
+        ]
+
+    def test_tags_are_trimmed_shortened_and_unique(self, client):
+        for response in self.send(client, [" q3 ", "q3", "", "x" * 300]):
+            assert response.json()["tags"] == ["q3", "x" * 40]
+
+    def test_too_many_are_refused(self, client):
+        statuses = [r.status_code for r in self.send(client, [f"t{i}" for i in range(21)])]
+        assert statuses == [422, 400, 422]

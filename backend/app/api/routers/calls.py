@@ -20,6 +20,7 @@ from app.api.deps import (
     SettingsDep,
 )
 from app.api.schemas import (
+    MAX_TAGS,
     AnalyseTextRequest,
     AnalyseTextResponse,
     CallDetailResponse,
@@ -29,6 +30,7 @@ from app.api.schemas import (
     PageMeta,
     PaginatedResponse,
     UpdateCallRequest,
+    clean_tags,
 )
 from app.core.errors import NotFoundError, ValidationError
 from app.db.repository import SORTABLE, CallFilter
@@ -183,6 +185,10 @@ async def upload_call(
     if not content.strip():
         raise ValidationError("Uploaded file is empty")
 
+    tag_list = clean_tags((tags or "").split(","))
+    if len(tag_list) > MAX_TAGS:
+        raise ValidationError(f"At most {MAX_TAGS} tags are allowed")
+
     service = IngestionService(repo, blobs, engine, audit)
     call = await service.ingest(
         content=content,
@@ -190,7 +196,7 @@ async def upload_call(
         principal_id=principal.id,
         filename=file.filename,
         owner=owner,
-        tags=[t.strip() for t in tags.split(",") if t.strip()] if tags else None,
+        tags=tag_list,
     )
     return CallDetailResponse.model_validate(call, from_attributes=True)
 
