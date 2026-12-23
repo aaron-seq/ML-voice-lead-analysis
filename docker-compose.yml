@@ -25,19 +25,22 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # All of .env reaches the API. `environment` overrides it: this stack fixes
+    # the first two values, and the others can also be set in the shell.
+    env_file:
+      - path: .env
+        required: false
     environment:
-      ENVIRONMENT: ${ENVIRONMENT:-local}
       DATABASE_URL: postgresql+asyncpg://callsense:${POSTGRES_PASSWORD:-callsense}@db:5432/callsense
-      STORAGE_BACKEND: local
       STORAGE_LOCAL_PATH: /data/blobs
-      CORS_ORIGINS: http://localhost:3000
+      ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_FORMAT: ${LOG_FORMAT:-console}
       AUTH_ENABLED: ${AUTH_ENABLED:-false}
       API_KEYS: ${API_KEYS:-}
     volumes:
       - blob-data:/data
     ports:
-      - "8000:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
     restart: unless-stopped
 
   web:
@@ -46,12 +49,13 @@ services:
       args:
         # Baked into the client bundle at build time; the browser calls this
         # URL directly, so it must be reachable from the host, not from the
-        # compose network.
+        # compose network. The key is readable by anyone who opens the page.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_API_KEY: ${NEXT_PUBLIC_API_KEY:-}
     depends_on:
       - api
     ports:
-      - "3000:3000"
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:3000"
     restart: unless-stopped
 
 volumes:

@@ -8,12 +8,23 @@ docker compose up --build
 ```
 
 Brings up the API (8000), the dashboard (3000) and PostgreSQL. Data persists in
-named volumes.
+named volumes. Needs Compose 2.24 or newer. Every setting in `.env` reaches the
+API except `DATABASE_URL` and `STORAGE_LOCAL_PATH`, which this stack fixes.
 
-For production, generate a key and set the environment first:
+Both ports are published on `127.0.0.1` only. To serve other machines, generate
+a key, set these in `.env`, and rebuild:
 
 ```bash
-docker compose run --rm api python -m app.cli.main keygen --role admin
+docker compose run --rm api python -m app.cli.main keygen --role analyst
+```
+
+```bash
+AUTH_ENABLED=true
+API_KEYS="<generated key>:analyst"
+NEXT_PUBLIC_API_KEY=<generated key>       # readable by anyone who opens the page
+NEXT_PUBLIC_API_URL=http://<host>:8000
+CORS_ORIGINS=http://<host>:3000
+BIND_ADDRESS=0.0.0.0
 ```
 
 ## Single container
@@ -22,7 +33,7 @@ docker compose run --rm api python -m app.cli.main keygen --role admin
 docker build -t callsense-api ./backend
 docker run -p 8000:8000 \
   -e ENVIRONMENT=production \
-  -e API_KEYS="cs_yourkey:admin" \
+  -e API_KEYS="<generated key>:admin" \
   -e CORS_ORIGINS=https://calls.example.com \
   -e DATABASE_URL=postgresql+asyncpg://user:pass@db:5432/callsense \
   -v callsense-data:/data \
