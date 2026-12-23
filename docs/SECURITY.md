@@ -29,6 +29,8 @@ Read this before deploying.
 - **Rate limits are per process by default**, so N workers allow N times the limit.
   `RATE_LIMIT_BACKEND=postgres`
   [shares one](adr/0007-shared-rate-limit-in-postgresql.md).
+- **Failed logins are not throttled.** Generated keys have 256 random bits, so
+  guessing one is not practical.
 - **Nothing is redacted.** A card number read out on a call is stored as it is.
 - **Nothing expires.** Calls stay until an admin deletes them.
 - **Encryption at rest is your database's and object store's job.** S3 writes ask

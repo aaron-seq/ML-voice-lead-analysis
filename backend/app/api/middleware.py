@@ -129,8 +129,6 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 class BodyLimitMiddleware:
     """Bound the request body before anything parses it.
 
-    FastAPI reads and parses the whole body before a route or its dependencies
-    run, so a size check inside a route comes too late to bound what is held.
     Plain ASGI, because the limit has to apply to the stream itself.
     """
 

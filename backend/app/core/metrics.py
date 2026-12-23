@@ -11,7 +11,7 @@ misleading if you expect a global total from a single load-balanced scrape.
 Documented rather than papered over.
 
 Label cardinality is controlled by using the *route template*
-(``/api/v1/calls/{call_id}``) rather than the request path, which would mint a
+(``/calls/{call_id}``) rather than the request path, which would mint a
 new time series per call id.
 """
 
@@ -55,8 +55,7 @@ class MetricsRegistry:
         self._histogram_sums: dict[str, dict[_LabelKey, float]] = defaultdict(dict)
         self._histogram_help: dict[str, str] = {}
         # Names declared up front. A declared metric renders its HELP and TYPE
-        # headers even with no observations, so a scrape of an idle worker says
-        # "zero so far" instead of omitting the metric entirely.
+        # headers even with no observations.
         self._declared_counters: set[str] = set()
         self._declared_histograms: set[str] = set()
         self._started = time.monotonic()
@@ -64,14 +63,9 @@ class MetricsRegistry:
     def declare_counter(self, name: str, help_text: str) -> None:
         """Register a counter before it is first incremented.
 
-        Without this, a metric only appears once something increments it. That
-        breaks two things. Operationally, `rate(...[5m])` over an absent series
-        returns no data rather than 0, so a quiet worker is indistinguishable
-        from a broken scrape and alerts on it behave differently. Practically,
-        the end-to-end smoke test asserted on `callsense_analyses_total` and
-        failed against a freshly booted server that had not yet analysed
-        anything -- which is the correct server behaviour and a wrong metric
-        contract.
+        Its HELP and TYPE lines are then on every scrape, so the names can be
+        relied on; the end-to-end smoke test does. It adds no sample: until the
+        first increment, `rate(...[5m])` still returns no data rather than 0.
         """
         with self._lock:
             self._declared_counters.add(name)

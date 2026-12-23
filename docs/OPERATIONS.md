@@ -3,8 +3,8 @@
 ## Logs and metrics
 
 Set `LOG_FORMAT=json` in production. Every line carries `request_id` and
-`principal`, and an `X-Request-ID` from your proxy is kept. Health checks are not
-logged.
+`principal`, and an `X-Request-ID` from your proxy is kept. Health checks and
+`/metrics` are not logged.
 
 `/metrics` serves Prometheus metrics. `METRICS_ENABLED=false` turns it into a 404.
 
@@ -20,8 +20,12 @@ logged.
 
 - **They are counted per worker process.** Scrape each worker as its own target,
   or one scrape of four workers sees about a quarter of the traffic.
-- `route` is the template (`/api/v1/calls/{call_id}`), so the number of series does
-  not grow with the number of calls.
+- `route` is the template without the API prefix (`/calls/{call_id}`), so the number
+  of series does not grow with the number of calls. It is `unmatched` when no route
+  fits.
+- A series appears once something is recorded in it. Until then
+  `rate(callsense_analyses_total[5m])` returns no data, not 0. Use `up` to tell a
+  quiet worker from a broken scrape.
 - `callsense_conversation_dynamics_total{available="false"}` counts transcripts
   without timings. If that is most of them, switch the export to WebVTT, SRT or AWS
   Transcribe JSON. See [SCORING.md](SCORING.md#conversation-dynamics).
@@ -60,8 +64,16 @@ python -m app.cli.main import /path/to/transcripts --owner alice
 **Re-analyse after a scoring change**
 
 ```bash
-for id in $(curl -s 'localhost:8000/api/v1/calls?page_size=100' | jq -r '.items[].id'); do
-  curl -sX POST "localhost:8000/api/v1/calls/$id/reanalyse" > /dev/null
+API=http://localhost:8000/api/v1 KEY=cs_your_analyst_key
+call() { curl -fsS --retry 5 -H "X-API-Key: $KEY" "$@"; }  # waits out a 429
+
+page=1
+while ids=$(call "$API/calls?page_size=100&page=$page" | jq -r '.items[].id')
+      [ -n "$ids" ]; do
+  for id in $ids; do
+    call -o /dev/null -X POST "$API/calls/$id/reanalyse" || echo "failed: $id"
+  done
+  page=$((page + 1))
 done
 ```
 
@@ -94,8 +106,9 @@ differ.
 | 40-turn call (396 words) | about 3 ms |
 | One thread, sustained | about 380 calls a second |
 
-Storage and the database are the limit, not the engine. A very large transcript is
-the exception: 10 MB takes around 15 seconds.
+That is the engine alone. Importing also writes to the database and to storage:
+300 such calls took 4 to 5 seconds, so 100,000 take roughly 25 minutes. A 10 MB
+transcript takes around 15 seconds.
 
 | Scale | Setup |
 |---|---|
@@ -107,7 +120,8 @@ the exception: 10 MB takes around 15 seconds.
 
 | Symptom | Cause | Action |
 |---|---|---|
-| `/health/ready` 503, `database` not ok | It cannot be reached | The log has the reason. Nothing works until it is back |
+| `/health/ready` 503, `database` not ok | It cannot be reached | The log has the reason. Only `/calls/analyse` works until it is back |
+| 500s, and `too many clients` in the log | Each worker opens up to 30 connections, 33 with the shared rate limit | Raise `max_connections` in PostgreSQL, or run fewer workers |
 | `/health/ready` 503, `storage` not ok | Disk full or S3 denied | The log has the reason. Uploads fail; existing analyses can still be read |
 | Calls stuck in `failed` | Unparseable transcripts | `error` on the record explains why; the raw blob is retained for re-analysis |
 | Rising 429s | Rate limit reached | Raise `RATE_LIMIT_PER_MINUTE` |

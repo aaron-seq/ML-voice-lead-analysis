@@ -107,7 +107,7 @@ class TestReadiness:
 
 
 class TestBodyLimit:
-    """The limit applies to the bytes received, before auth and parsing."""
+    """The limit applies to the bytes received, declared or chunked."""
 
     LIMIT = 1000 + BODY_OVERHEAD_BYTES
 
@@ -153,7 +153,7 @@ class TestBodyLimit:
                 path, content=chunks if chunked else body, headers=headers | ORIGIN
             )
 
-        # At the limit the body is read, and the missing key decides.
+        # At the limit the request is handled as usual: this one has no key.
         assert post(self.LIMIT).status_code == 401
 
         response = post(self.LIMIT + 1)

@@ -32,8 +32,8 @@ Every error returns the same shape:
 }
 ```
 
-`request_id` also appears in the `X-Request-ID` response header and in every
-server log line for that request — quote it in bug reports.
+`request_id` is also in the `X-Request-ID` response header and in every log line
+for that request. Quote it in bug reports.
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -46,6 +46,8 @@ server log line for that request — quote it in bug reports.
 | `not_found` | 404 | No such call |
 | `payload_too_large` | 413 | Request body over `MAX_UPLOAD_BYTES` plus 1 MB |
 | `rate_limited` | 429 | Budget exceeded; honour `Retry-After` |
+| `http_404`, `http_405` | 404, 405 | No such path, or not with that method |
+| `internal_error` | 500 | Unexpected failure. The log has the detail, under `request_id` |
 | `storage_error` | 502 | Blob storage unreachable |
 
 ---
@@ -142,8 +144,7 @@ curl -X POST localhost:8000/api/v1/calls/upload \
 
 ### `POST /api/v1/calls/analyse`  *(analyst)*
 
-Analyse without persisting anything. Nothing touches the database or blob
-storage — suitable for callers who may not store customer conversations here.
+Analyse without storing anything in the database or blob storage.
 
 ```json
 { "transcript": "Rep: Hi...\nProspect: We have budget." }
@@ -159,9 +160,9 @@ role-attributed turns.
 #### `analysis.dynamics`
 
 Conversation dynamics derived from segment timings. **Always present**, so a
-client branches on `available` rather than on the key existing. Every numeric
-field is `null` when `available` is `false` — nothing is estimated from word
-counts.
+client branches on `available` rather than on the key existing. When it is
+`false`, the counts and `overtalk_seconds` are `0` and the other measurements are
+`null`. Nothing is estimated from word counts.
 
 ```json
 {
@@ -212,9 +213,8 @@ Update `title`, `owner` or `tags`. Does not re-run analysis.
 
 ### `POST /api/v1/calls/{call_id}/reanalyse`  *(analyst)*
 
-Re-run the current engine over the stored transcript. Used after a scoring
-change to bring old calls up to date. Runs synchronously — analysis is
-single-digit milliseconds.
+Re-run the current engine over the stored transcript, for example
+[after a scoring change](OPERATIONS.md#common-tasks). Returns the updated call.
 
 ### `DELETE /api/v1/calls/{call_id}`  *(admin)*
 
@@ -261,9 +261,6 @@ narrow the filters and export again.
 Recent audit events: ingest and re-analyse (failed ones included), edit, delete and
 export. `limit` 1–500.
 
-Admin-only: the log names the principal behind every upload, export and
-deletion, so it is not readable by the analysts it records.
-
 ---
 
 ## System
@@ -271,11 +268,12 @@ deletion, so it is not readable by the analysts it records.
 | Endpoint | Purpose |
 |---|---|
 | `GET /health/live` | Liveness. Touches no dependencies. Use for restart probes. |
-| `GET /health/ready` | Readiness. Checks database and storage; **503** when unhealthy. Use for load-balancer probes. |
+| `GET /health/ready`, `GET /health` | Readiness. Checks database and storage; **503** when unhealthy, with the reason in the log. Use for load-balancer probes. |
+| `GET /metrics` | [Prometheus metrics](OPERATIONS.md#logs-and-metrics). 404 when `METRICS_ENABLED=false`. |
 | `GET /` | Service metadata |
 
-Conflating these causes bad deploys: an orchestrator should not restart a pod
-because S3 had a blip.
+None of these need a key. Do not probe liveness with readiness: an S3 blip should
+not restart a pod.
 
 ---
 
