@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 
 import { ApiError, api } from '@/lib/api';
-import { BAND_COLOR, BAND_LABEL, formatPercent, titleise } from '@/lib/format';
+import { BAND_LABEL, formatPercent, titleise } from '@/lib/format';
 import type { LeadBand, PipelineAnalytics } from '@/lib/types';
 
 import { EmptyState } from './ui/EmptyState';
@@ -124,11 +124,8 @@ export function PipelineOverview() {
                 <span className="band-bar-label">{BAND_LABEL[band]}</span>
                 <span className="band-bar-track">
                   <span
-                    className="band-bar-fill"
-                    style={{
-                      width: `${pct}%`,
-                      ['--band-color' as string]: BAND_COLOR[band].light,
-                    }}
+                    className={`band-bar-fill band-${band}`}
+                    style={{ width: `${pct}%` }}
                   />
                 </span>
                 <span className="band-bar-value">

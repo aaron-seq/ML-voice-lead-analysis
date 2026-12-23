@@ -42,7 +42,10 @@
   --chip-active-bg: #1c5cab;
   --chip-active-fg: #ffffff;
 
-  /* Lead bands: one hue stepped by rank (validated ordinal ramp). */
+  /* Lead bands are an ordinal tier: one hue stepped by rank (validated ordinal
+     ramp), always beside a label, so colour never carries the meaning alone. The
+     dark steps run the other way: on a dark surface the brighter step stands out
+     most. */
   --band-hot: #1c5cab;
   --band-warm: #2a78d6;
   --band-cold: #5598e7;
@@ -248,10 +251,35 @@ code {
   .split {
     grid-template-columns: 1fr;
   }
+
+  .split-detail {
+    scroll-margin-top: 12px;
+  }
+
+  /* Tall enough to scroll to the top of the screen before the call is there. */
+  .split-detail .spinner-wrap {
+    min-height: 100vh;
+    align-items: flex-start;
+  }
 }
 
+.split-list,
 .split-detail {
   min-width: 0;
+}
+
+/* Titles, names, links and quotes come from the user and can be one long word.
+   Not on whole tables: their columns would shrink to a letter. */
+.row,
+.notice,
+.quote,
+.objection,
+.headline,
+.detail h1,
+.detail-meta,
+.action-head,
+.turn {
+  overflow-wrap: anywhere;
 }
 
 /* -- Panels ------------------------------------------------------------ */
@@ -410,7 +438,7 @@ button.primary {
 
 button.danger:hover {
   border-color: var(--status-critical);
-  color: var(--status-critical);
+  color: var(--status-critical-text);
 }
 
 button:disabled {
@@ -432,21 +460,21 @@ button:disabled {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--band-cold);
+  background: var(--band-color);
   flex-shrink: 0;
 }
 
-.band-hot .band-dot {
-  background: var(--band-hot);
+.band-hot {
+  --band-color: var(--band-hot);
 }
-.band-warm .band-dot {
-  background: var(--band-warm);
+.band-warm {
+  --band-color: var(--band-warm);
 }
-.band-cold .band-dot {
-  background: var(--band-cold);
+.band-cold {
+  --band-color: var(--band-cold);
 }
-.band-disqualified .band-dot {
-  background: var(--band-disqualified);
+.band-disqualified {
+  --band-color: var(--band-disqualified);
 }
 
 .band-score {
@@ -870,7 +898,7 @@ button:disabled {
   display: block;
   height: 100%;
   border-radius: 0 4px 4px 0;
-  background: var(--band-color, var(--accent));
+  background: var(--band-color);
 }
 
 .band-bar-value {
