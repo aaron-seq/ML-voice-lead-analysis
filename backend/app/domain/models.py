@@ -40,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # - The 1.2.0 override is much narrower: only the same prospect agreeing a named
 #   day takes a rejection back, and nothing takes back an opt-out or the seller
 #   declining the deal.
+# - A need or competitor objection raised before that agreement still costs its
+#   penalty but no longer disqualifies by itself.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding

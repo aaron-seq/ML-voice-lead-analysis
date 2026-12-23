@@ -86,15 +86,15 @@ The cap exists so risk flags cannot drive an otherwise-strong call to zero.
 
 **`DISQUALIFIED` is not a score threshold.** It is applied only when the prospect
 actually rejected the offering (outcome `not_interested` / `not_a_fit`, or a
-need/competitor objection at severity ≥ 0.85). A call that simply produced few
-signals is a *cold* lead, not a dead one. Collapsing the two would make "show me
-disqualified leads" return every thin transcript.
+need/competitor objection at severity ≥ 0.85 that the prospect did not get past,
+see below). A call that simply produced few signals is a *cold* lead, not a dead
+one. Collapsing the two would make "show me disqualified leads" return every
+thin transcript.
 
 A rejection outranks every positive outcome and overrides the arithmetic, so one
-matched phrase can decide the whole call. The two rules below decide which
-phrases get to. Both lean the same way: wrongly keeping a rejection costs a
-second look, wrongly dropping one hides a "no", so anything unclear still
-disqualifies.
+matched phrase can decide the whole call. The rules below decide which phrases
+get to. They lean one way: wrongly keeping a rejection costs a second look,
+wrongly dropping one hides a "no", so anything unclear still disqualifies.
 
 ### A rejection exchanged with another vendor is not a rejection
 
@@ -136,6 +136,12 @@ relaying the prospect ("I know you said you're not interested, but ...", "so
 we're not a fit?") or supposing ("if you're under fifty seats ..."), any
 prospect agreeing a day afterwards reverses it. An ambiguous "it's not a fit" is
 read as relaying: the prospect did go on to agree a day.
+
+**Objections follow the same rule.** "We don't see the value and we already have
+a tool" disqualifies by itself, with or without "not interested" in front of it.
+Once the same prospect agrees a day, an objection they raised before that no
+longer does; one raised after it still does. The objection stays on the analysis
+and its penalty still applies either way.
 
 Known limits, all of which leave the call disqualified: "Tuesday at ten works",
 "next week works", "let's do Tuesday" and "Monday or Tuesday works" are not

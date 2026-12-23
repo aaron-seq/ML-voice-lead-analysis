@@ -845,3 +845,69 @@ class TestSupersededRejection:
         assert analysis.outcome.superseded_rejection.role is SpeakerRole.REP
         warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
         assert warning.startswith('The rep said "not interested"')
+
+
+class TestObjectionsSettledByABooking:
+    """A NEED or COMPETITOR objection at 0.85 or more disqualifies on its own,
+    so a rejection the prospect took back still ended DISQUALIFIED when the same
+    breath held an objection."""
+
+    OBJECTION = "we don't see the value and we already have a tool."
+
+    @pytest.mark.parametrize("opening", ["Honestly not interested, ", "Honestly, "])
+    def test_a_later_booking_stops_it_from_disqualifying(self, engine, opening):
+        """With or without a rejection phrase: the objection is what the
+        prospect got past in both."""
+        analysis = analyse(engine, (
+            f"Rep: Thanks for the time.\nProspect: {opening}{self.OBJECTION}\n"
+            "Rep: What if it paid for itself in a quarter?\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+        # Still reported, and still paid for in points.
+        categories = {o.category for o in analysis.objections}
+        assert categories >= {ObjectionCategory.NEED, ObjectionCategory.COMPETITOR}
+        assert RiskFlag.COMPETITOR_INCUMBENT in analysis.lead_score.risks
+
+    @pytest.mark.parametrize("line", [
+        "Prospect: Actually, we just signed with another vendor.",
+        "Prospect A: Tuesday works. Although honestly, we don't see the value.",
+    ])
+    def test_an_objection_after_the_booking_still_disqualifies(self, engine, line):
+        analysis = analyse(engine, (
+            "Rep: Shall we say Tuesday?\nProspect: Tuesday works.\n"
+            f"Rep: Great.\n{line}\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    def test_a_late_objection_counts_even_when_earlier_ones_fill_the_evidence(
+        self, engine
+    ):
+        """Reported evidence is the four strongest matches, so the objection
+        raised after the booking can be missing from it."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for the time.\n"
+            + "Prospect: We just signed with another vendor.\n" * 4
+            + "Rep: Would ten minutes help?\nProspect: Tuesday works.\n"
+            "Prospect: Though really we're happy with our current vendor.\n"
+        ))
+        competitor = next(
+            o for o in analysis.objections if o.category is ObjectionCategory.COMPETITOR
+        )
+        assert all("happy" not in e.quote for e in competitor.evidence)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("call", [
+        # Another prospect's agreement does not settle this one's objection.
+        "Prospect A: We don't see the value.\nProspect B: Tuesday works.\n",
+        "Prospect: We don't see the value.\nProspect: I don't think Tuesday works.\n",
+        "Prospect: We don't see the value. Take us off your list.\n"
+        "Prospect: Tuesday works.\n",
+        "Prospect: We don't see the value.\nRep: Tuesday works for me.\n",
+    ])
+    def test_what_cannot_reverse_a_rejection_cannot_settle_an_objection(
+        self, engine, call
+    ):
+        analysis = analyse(engine, "Rep: Thanks for the time.\n" + call)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED

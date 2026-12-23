@@ -125,6 +125,15 @@ class AnalysisEngine:
                 f"{call_dynamics.unavailable_reason}"
             )
 
+        # A prospect who objects and then agrees a day has got past the
+        # objection, exactly as with a rejection. It is still reported and still
+        # costs its penalty; it just no longer writes the lead off by itself.
+        agreements = outcome_mod.slot_agreements(transcript)
+        standing_objections = (
+            signals.detect_objections(transcript, settled=agreements)
+            if agreements else objections
+        )
+
         lead_score = scoring.score_lead(
             transcript=transcript,
             signals=detected_signals,
@@ -133,6 +142,7 @@ class AnalysisEngine:
             talk=talk,
             dynamics=call_dynamics,
             outcome_is_rejection=call_outcome.label in outcome_mod.REJECTION_OUTCOMES,
+            standing_objections=standing_objections,
         )
 
         summary = outcome_mod.summarise(
