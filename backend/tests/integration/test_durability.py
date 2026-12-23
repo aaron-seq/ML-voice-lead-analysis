@@ -7,7 +7,9 @@ service or the repository, so the code under test is the code that ships.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -255,3 +257,57 @@ class TestAuditTrail:
         client.portal.call(restore_the_old_constraint)
         client.portal.call(session_module.create_schema)
         self.test_a_deleted_call_is_still_named(client)
+
+
+class TestWhileAnAnalysisRuns:
+    """Analysis is CPU work. On the event loop, one large transcript stopped
+    every other request, the health probe included, until it was done."""
+
+    @pytest.fixture(params=["ingest", "reanalyse"])
+    def running(self, request, client):
+        """A call whose analysis has started and waits for `release`."""
+        started, release = threading.Event(), threading.Event()
+
+        class WaitingAnalyzer:
+            name = "waiting"
+
+            def score_text(self, text: str) -> float:
+                started.set()
+                if not release.wait(10):
+                    release.set()  # nobody could reach the server; stop waiting
+                return 0.0
+
+        url = f"{API}/calls"
+        if request.param == "reanalyse":
+            url += f"/{create_call(client)['id']}/reanalyse"
+        client.app.state.engine = AnalysisEngine(WaitingAnalyzer())
+        with ThreadPoolExecutor(1) as pool:
+            request_ = pool.submit(
+                client.post, url, json={"title": "t", "transcript": QUALIFIED_CALL}
+            )
+            assert started.wait(5)
+            yield request_, release
+            release.set()
+
+    def test_other_requests_are_served(self, client, running):
+        analysis, release = running
+        assert client.get("/health/live").status_code == 200
+        assert len(client.get(f"{API}/calls").json()["items"]) == 1
+        assert not release.is_set(), "the server answered only after the analysis"
+        release.set()
+        assert analysis.result().json()["status"] == "completed"
+
+    def test_an_edit_made_meanwhile_is_kept(self, client, running):
+        analysis, release = running
+        [call] = client.get(f"{API}/calls").json()["items"]
+        client.patch(f"{API}/calls/{call['id']}", json={"title": "renamed"})
+        release.set()
+        assert analysis.result().json()["title"] == "renamed"
+
+    def test_a_deletion_made_meanwhile_leaves_nothing(self, client, running, blobs):
+        analysis, release = running
+        [call] = client.get(f"{API}/calls").json()["items"]
+        assert client.delete(f"{API}/calls/{call['id']}").status_code == 204
+        release.set()
+        assert analysis.result().status_code == 404
+        assert [path for path in blobs.rglob("*") if path.is_file()] == []

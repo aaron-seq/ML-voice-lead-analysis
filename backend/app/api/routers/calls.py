@@ -216,7 +216,7 @@ async def analyse_only(
             "Transcript exceeds the maximum size",
             max_bytes=settings.max_upload_bytes,
         )
-    transcript, analysis = analyse_transcript(
+    transcript, analysis = await analyse_transcript(
         engine, payload.transcript, payload.call_id
     )
     return AnalyseTextResponse(analysis=analysis, transcript=transcript)

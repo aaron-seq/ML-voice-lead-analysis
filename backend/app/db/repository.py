@@ -227,7 +227,9 @@ class CallRepository:
     # -- reads ------------------------------------------------------------
 
     async def _require(self, call_id: str) -> CallRecord:
-        record = await self._session.get(CallRecord, call_id)
+        # Always re-read: another request may have edited or deleted the call
+        # since this session last saw it, for one while it was being analysed.
+        record = await self._session.get(CallRecord, call_id, populate_existing=True)
         if record is None:
             raise NotFoundError(f"Call '{call_id}' not found", call_id=call_id)
         return record

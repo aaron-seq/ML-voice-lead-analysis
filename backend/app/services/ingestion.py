@@ -12,6 +12,8 @@ import math
 import re
 import uuid
 
+from anyio import CapacityLimiter, to_thread
+
 from app.analysis.engine import AnalysisEngine
 from app.core.errors import CallSenseError, UnsupportedFormatError
 from app.core.metrics import record_ingestion_failure
@@ -22,6 +24,12 @@ from app.storage.base import BlobStore
 logger = logging.getLogger(__name__)
 
 _TITLE_CLEAN = re.compile(r"[^\w\s.'-]+")
+
+# Two, so that a large transcript does not hold up a small one. More would not be
+# faster, because analyses share one core (the GIL), and each large one can need
+# hundreds of megabytes. Separate from the default limiter, so that analyses never
+# use up the threads that FastAPI needs.
+_ANALYSIS_THREADS = CapacityLimiter(2)
 
 
 def new_call_id() -> str:
@@ -43,14 +51,20 @@ def derive_title(filename: str | None, fallback: str = "Untitled call") -> str:
     return cleaned[:200] or fallback
 
 
-def analyse_transcript(
+async def analyse_transcript(
     engine: AnalysisEngine,
     content: bytes | str,
     call_id: str,
     filename: str | None = None,
 ) -> tuple[Transcript, CallAnalysis]:
-    """Run the engine, refusing a result that could not be stored."""
-    transcript, analysis = engine.analyse_text(content, call_id, filename)
+    """Run the engine, refusing a result that could not be stored.
+
+    In a thread, because a large transcript takes seconds and the event loop
+    has to go on serving other requests, health checks included.
+    """
+    transcript, analysis = await to_thread.run_sync(
+        engine.analyse_text, content, call_id, filename, limiter=_ANALYSIS_THREADS
+    )
     # Python's JSON parser accepts Infinity; PostgreSQL's does not.
     if any(math.isinf(s.start_s or 0) or math.isinf(s.end_s or 0)
            for s in transcript.segments):
@@ -103,6 +117,8 @@ class IngestionService:
                 owner=owner,
                 tags=tags,
             )
+            # Also ends the transaction: SQLite allows one writer at a time, so
+            # keeping it open during the analysis would block every other write.
             await self._repo.commit()
         except BaseException:
             # Without a row nobody could find this transcript, or delete it.
@@ -110,7 +126,7 @@ class IngestionService:
             raise
 
         try:
-            transcript, analysis = analyse_transcript(
+            transcript, analysis = await analyse_transcript(
                 self._engine, raw, call_id, filename
             )
             call = await self._repo.attach_analysis(
@@ -159,11 +175,12 @@ class IngestionService:
         this brings an old call up to date without needing the original upload.
         """
         call = await self._repo.get(call_id)
+        # Give the connection back: storage and analysis can take seconds.
+        await self._repo.commit()
         raw = await self._blobs.get(f"transcripts/{call_id}")
 
-        await self._repo.mark_status(call_id, AnalysisStatus.RUNNING)
         try:
-            transcript, analysis = analyse_transcript(self._engine, raw, call_id)
+            transcript, analysis = await analyse_transcript(self._engine, raw, call_id)
         except Exception as exc:
             await self._record_failure(call_id, principal_id, "call.reanalyse", exc)
             raise
