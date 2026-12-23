@@ -277,7 +277,9 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
         ("calendar invite", 0.9), ("book it in", 0.9),
         ("see you on", 0.85), ("talk to you on", 0.8),
         ("schedule a demo", 0.9), ("put it in the calendar", 0.95),
-        ("does tuesday work", 0.85), ("does thursday work", 0.85),
+        ("does monday work", 0.85), ("does tuesday work", 0.85),
+        ("does wednesday work", 0.85), ("does thursday work", 0.85),
+        ("does friday work", 0.85),
         ("next week works", 0.85), ("meeting next", 0.8),
         # Agreeing to a proposed slot is how meetings actually get booked in
         # conversation; the phrasing above only covered the rep's side.
