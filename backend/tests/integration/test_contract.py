@@ -11,6 +11,8 @@ HTTP -- round-trips through storage and comes back identical.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 
 import pytest
@@ -48,13 +50,14 @@ UI_CONTRACT: dict[str, list[str]] = {
     "action": ["action", "priority", "rationale", "due_within_hours"],
     "talk_metrics": [
         "rep_talk_ratio", "prospect_talk_ratio", "question_count_rep",
-        "question_count_prospect", "turn_count",
+        "question_count_prospect", "turn_count", "roles_uncertain",
     ],
     "dynamics": [
         "available", "unavailable_reason", "call_span_s", "rep_talk_seconds",
         "prospect_talk_seconds", "rep_talk_time_ratio",
         "longest_rep_monologue_s", "turn_count", "interruptions_by_rep",
-        "interruptions_by_prospect", "overtalk_seconds",
+        "interruptions_by_prospect", "backchannels_by_rep",
+        "backchannels_by_prospect", "overtalk_seconds",
         "rep_speech_rate_wpm", "prospect_speech_rate_wpm",
         "rep_response_latency_s", "prospect_response_latency_s",
         "dead_air_ratio", "prospect_share_by_third", "observations",
@@ -172,6 +175,45 @@ class TestUiContract:
         assert dynamics["rep_talk_time_ratio"] is not None
         assert dynamics["call_span_s"] == pytest.approx(34.0)
         assert len(dynamics["prospect_share_by_third"]) == 3
+
+    def test_no_talk_ratio_reaches_the_ui_when_the_sides_are_uncertain(self, client):
+        """Three voices and no labels: the reader gets a caveat, not a split."""
+        cue = (
+            "00:00:{0:02d}.000 --> 00:00:{1:02d}.000\n"
+            "<v spk_{2}>We talked about the pipelines and how the team runs them\n"
+        )
+        created = client.post(f"{API}/calls", json={
+            "title": "three voices",
+            "transcript": "WEBVTT\n\n" + "\n".join(
+                cue.format(i * 8, i * 8 + 7, i % 3) for i in range(6)
+            ),
+        }).json()
+        analysis = created["analysis"]
+        assert analysis["talk_metrics"]["roles_uncertain"] is True
+        assert analysis["dynamics"]["available"] is True
+        assert analysis["dynamics"]["rep_talk_time_ratio"] is None
+        assert analysis["dynamics"]["prospect_share_by_third"] is None
+        assert analysis["dynamics"]["interruptions_by_rep"] is None
+        assert any("spk_2" in w for w in analysis["metadata"]["warnings"])
+
+        row = next(csv.DictReader(io.StringIO(
+            client.get(f"{API}/export/calls.csv").text
+        )))
+        assert row["rep_talk_ratio"] == row["prospect_talk_ratio"] == ""
+
+    def test_analyses_stored_by_an_older_engine_still_load(self, engine):
+        """Rows written before a field existed must not become unreadable."""
+        stored = engine.analyse_text(QUALIFIED_CALL, call_id="c1")[1].model_dump(
+            mode="json"
+        )
+        del stored["talk_metrics"]["roles_uncertain"]
+        del stored["dynamics"]["backchannels_by_rep"]
+        del stored["dynamics"]["backchannels_by_prospect"]
+
+        restored = CallAnalysis.model_validate(stored)
+        assert restored.dynamics.backchannels_by_rep is None
+        assert restored.talk_metrics.roles_uncertain is False
+        assert restored.talk_metrics.rep_talk_ratio > 0
 
     def test_metadata_fields_present(self, payload):
         assert not set(UI_CONTRACT["metadata"]) - set(payload["analysis"]["metadata"])

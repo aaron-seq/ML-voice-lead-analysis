@@ -44,6 +44,13 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 #   penalty but no longer disqualifies by itself.
 # - "No, thank you" straight after agreeing a day is not a rejection, and "we're
 #   not interested. Don't schedule a demo" is one.
+#
+# Also 1.3.0: speaker labels are matched as whole words, so calls whose labels were
+# misread ("Sales Lead" as the prospect) are attributed to the right side. When
+# over 10% of the talk has no known side, engagement is scored neutrally instead
+# of from a two-party split that ignored it (issue #44). In timed calls, separate
+# remarks made during someone else's long turn are no longer joined into one
+# turn, which had credited the gaps between them as talk time (issue #39).
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
@@ -382,6 +389,13 @@ class TalkMetrics(DomainModel):
     "talk-to-listen ratio" -- and the scoring rubric prefers it.
     """
 
+    roles_uncertain: bool = Field(
+        False,
+        description="True when too much of the talk is from speakers whose side "
+        "is unknown to split the call into rep and prospect. Both ratios here "
+        "are then 0.0, meaning withheld rather than measured, and the ones in "
+        "`dynamics` are null.",
+    )
     rep_talk_ratio: float = Field(
         0.0, ge=0.0, le=1.0, description="Share of words spoken by the rep"
     )
@@ -415,16 +429,25 @@ class ConversationDynamics(DomainModel):
     prospect_talk_seconds: float | None = Field(None, ge=0)
     rep_talk_time_ratio: float | None = Field(
         None, ge=0.0, le=1.0,
-        description="Rep's share of attributed speaking time, not of words",
+        description="Rep's share of attributed speaking time, not of words. "
+        "Null when the sides are uncertain",
     )
     longest_rep_monologue_s: float | None = Field(None, ge=0)
     longest_prospect_turn_s: float | None = Field(None, ge=0)
 
     turn_count: int = Field(0, ge=0, description="Speaker turns, not subtitle cues")
-    interruptions_by_rep: int = Field(
-        0, ge=0, description="Times the rep began speaking while the prospect was"
+    interruptions_by_rep: int | None = Field(
+        0, ge=0, description="Times the rep began speaking while the prospect was, "
+        "short acknowledgements aside. Null when either side is unknown"
     )
-    interruptions_by_prospect: int = Field(0, ge=0)
+    interruptions_by_prospect: int | None = Field(0, ge=0)
+    backchannels_by_rep: int | None = Field(
+        None, ge=0,
+        description="Times the rep said something like 'right' or 'mm-hm' over the "
+        "prospect and left them talking. Null when either side is unknown, and in "
+        "analyses from before 1.3.0, whose interruption counts include these",
+    )
+    backchannels_by_prospect: int | None = Field(None, ge=0)
     overtalk_seconds: float = Field(
         0.0, ge=0, description="Total airtime with both parties speaking"
     )

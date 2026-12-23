@@ -205,8 +205,12 @@ Read this before deciding whether CallSense fits your team.
   costs 6 points and is the first thing to calibrate against real outcomes.
 - **Auth is static API keys with three roles.** Adequate for a single team behind
   a VPN; it is not multi-tenant SSO. See [docs/SECURITY.md](docs/SECURITY.md).
-- **Speaker-role inference is heuristic**, roughly reliable on two-party calls
-  and weak on multi-party ones.
+- **Speaker-role inference is heuristic, and only for two-party calls.** Label
+  the speakers (`Rep`, `Sales Engineer`, `Prospect`, `Customer 2`) and any number
+  of people per side is attributed correctly. Without labels, a call with a third
+  substantial speaker is not split into sides at all: no talk ratio, neutral
+  engagement and a warning. See
+  [docs/SCORING.md](docs/SCORING.md#which-side-each-speaker-is-on).
 
 ---
 

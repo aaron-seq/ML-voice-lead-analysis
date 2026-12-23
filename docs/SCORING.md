@@ -159,6 +159,50 @@ serious rejection that was overridden, in the prospect's own words if they said
 one, `outcome.evidence` includes the agreement that overrode it, and a warning
 quotes the rejection, says who said it and names the outcome recorded instead.
 
+## Which side each speaker is on
+
+Signals, sentiment, engagement and talk time all depend on who is selling, so
+**label the speakers in your transcript if you can**. A label settles its
+speaker's side, and any number of people can be on each side:
+
+| Side | Words that state it |
+|---|---|
+| Seller | `Rep`, `Representative`, `Agent`, `Seller`, `Salesperson`, `Sales …`, and `Customer`/`Client` followed by `Success`, `Support` or `Service(s)` |
+| Buyer | `Prospect`, `Buyer`, `Customer`, `Client`, and `Lead` on its own |
+
+- Whole words only, in any case, ignoring digits and separators: `rep_1`,
+  `Prospect 2`, `AGENT-01`.
+- A job title does not change sides. `Sales Lead` is a seller, `Prospect - Head
+  of Sales` a buyer. `Engineering Lead` could be either, so it states no side.
+- A label that names both sides (`Buyer's Agent`) states neither.
+- When only one side is labelled and one other person does the rest of the
+  talking, that person is on the other side.
+
+**Without labels**, the engine compares two speakers: who uses a seller's
+phrases, who asks more questions, who spoke first. That only works for two. If
+the evidence is close, or a third speaker carries real weight, every role stays
+`unknown` rather than being guessed.
+
+### When the sides are uncertain
+
+If more than **10% of the talk** (by words or by airtime, whichever is larger)
+is from speakers whose side is unknown, `talk_metrics.roles_uncertain` is `true`
+and the call is not split in two:
+
+- No talk ratio. `dynamics.rep_talk_time_ratio` and `prospect_share_by_third`
+  are `null`, both `talk_metrics` ratios are `0`, the CSV export leaves them
+  blank, and the dashboard shows "—".
+- Engagement is scored neutrally (6 of 12 points) and the low-engagement risk is
+  not judged. A long stretch by a labelled rep is still flagged, because its
+  length does not depend on anyone else.
+- A warning says how much of the talk is unplaced, names the speakers and says
+  how to label them.
+
+Why 10%: leaving out a share *u* of the talk moves the rep's ratio *r* by at most
+*u* × max(*r*, 1 − *r*). At 10% that is five to six points on a normally balanced
+call, about the gap published samples put between won and lost calls. A third
+voice saying "sorry, wrong room" stays well under it and changes nothing.
+
 ## Confidence
 
 Reported separately from the score, on [0,1]:
@@ -246,28 +290,38 @@ timings. Full rationale in
 | `rep_talk_time_ratio` | Rep's share of attributed speaking **time** |
 | `rep_talk_seconds`, `prospect_talk_seconds` | Summed turn durations |
 | `longest_rep_monologue_s` | Longest uninterrupted rep stretch, in seconds |
-| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was |
+| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was, backchannels aside |
+| `backchannels_by_rep` / `_by_prospect` | Short acknowledgements ("right", "mm-hm") over someone who kept talking |
 | `overtalk_seconds` | Total airtime with both parties speaking |
 | `rep_response_latency_s` / `prospect_…` | Mean silence before each side replies |
 | `rep_speech_rate_wpm` / `prospect_…` | Words per minute over time actually spent speaking |
-| `dead_air_ratio` | Share of the call nobody was speaking |
+| `dead_air_ratio` | Share of the call nobody was speaking, whether or not their side is known |
 | `prospect_share_by_third` | Prospect's share of talk time in each third of the call |
 | `observations` | Plain-language notes, each naming the number behind it |
 
 **Only two of these reach the score.** Talk-time ratio feeds the `engagement`
 component and monologue length feeds the `rep_monologue` risk, because both
 have published associations with call outcomes. The rest — interruptions,
-latency, speech rate, dead air, trajectory — are reported and charted but carry
+backchannels, latency, speech rate, dead air, trajectory — are reported and charted but carry
 no weight. There is coaching guidance for them and no outcome study, and this
 project has no labelled conversion data to calibrate against
 ([ADR 0003](adr/0003-explainable-rubric-over-learned-model.md)). Giving them
 weights would invent precision.
 
-Two honest limits:
+Honest limits:
 
-- **Interruptions cannot tell intent.** A rep talking over a prospect to close
-  and a rep saying "mm-hm" in agreement are the same overlap. That ambiguity is
-  why the number is displayed, not scored.
+- **Interruptions are told apart from backchannels by rule, not by intent.** An
+  overlap is a backchannel only if it lasts at most 2 seconds, consists entirely
+  of words in the `BACKCHANNELS` list in `lexicons.py`, and leaves the other
+  person talking: they outlast it or speak next. Everything else is an
+  interruption, including "right, but let me stop you there". Neither is scored.
+- **Backchannel counts are a minimum.** Only overlapping speech is counted, so an
+  export that gives each speaker separate, abutting cues shows none. Diarisers
+  are at their weakest on short overlapping words. And transcript cleaning
+  removes "um", "uh" and "mmhmm" before analysis, so a cue holding nothing else
+  counts as neither. "Mm-hmm", "mhm" and "uh-huh" survive and are counted.
+- **Analyses from before engine 1.3.0** have no backchannel count, and their
+  interruption counts include them. Re-analyse the call to separate the two.
 - **`prospect_share_by_third` is the useful one.** A prospect whose share climbs
   from 20% to 55% warmed up; one who falls from 50% to 10% disengaged. Both
   average to an unremarkable 35%, which is all a single talk ratio would show.

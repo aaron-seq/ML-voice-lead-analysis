@@ -25,6 +25,7 @@ from app.domain.models import (
     RiskFlag,
     SignalType,
     SpeakerRole,
+    Transcript,
 )
 from tests.conftest import OBJECTION_CALL, QUALIFIED_CALL, REJECTION_CALL, SHORT_CALL
 
@@ -148,6 +149,70 @@ class TestRoleInference:
             "We talked about pricing. It went well. They seemed interested."
         ))
         assert all(s.role is SpeakerRole.UNKNOWN for s in transcript.segments)
+
+
+def _labelled(*labels: str) -> Transcript:
+    """One equal-length line per speaker label."""
+    return parse_transcript(json.dumps({
+        "segments": [
+            {"speaker": label, "text": "one two three four five six"}
+            for label in labels
+        ],
+    }))
+
+
+class TestExplicitLabels:
+    """A label states a side in whole words. Matching substrings read "lead"
+    in Leadbetter and "rep" in Prep Cook, and with the last match winning,
+    both people on a call could come out on the same side."""
+
+    @staticmethod
+    def role_of(label: str) -> SpeakerRole:
+        """The label's own role, with two others present so that nothing can
+        be inferred from being the only other speaker."""
+        return infer_roles(_labelled(label, "Rep", "Prospect")).segments[0].role
+
+    @pytest.mark.parametrize("label", [
+        "Rep", "rep_1", "REP2", "AGENT-01", "Sales", "Sales Engineer",
+        "Sales Lead", "Lead Sales Engineer", "Sales Representative",
+        "Representative", "SalesRep", "Saleswoman", "Agents", "Customer Success",
+        "Customer Success Manager", "customer_success_1", "Client Services",
+        "Customer Service Rep", "Customer Support Agent",
+    ])
+    def test_seller_side_labels(self, label):
+        assert self.role_of(label) is SpeakerRole.REP
+
+    @pytest.mark.parametrize("label", [
+        "Prospect", "Prospect 2", "prospect_2", "Customer 2", "CLIENT-03",
+        "Buyer", "Lead", "Lead 1", "Clients", "Prospect - Head of Sales",
+        "Prospect (Customer Success Manager)",
+    ])
+    def test_buyer_side_labels(self, label):
+        assert self.role_of(label) is SpeakerRole.PROSPECT
+
+    @pytest.mark.parametrize("label", [
+        "Jim Leadbetter", "Prep Cook", "Misrepresented", "Salesforce Admin",
+        "Thérep", "spk_0", "Speaker 1",
+        # Either side of the call can have one of these.
+        "Engineering Lead",
+        # Names both sides, so it settles neither.
+        "Customer VP Sales", "Buyer's Agent",
+    ])
+    def test_labels_that_do_not_state_a_side(self, label):
+        assert self.role_of(label) is SpeakerRole.UNKNOWN
+
+    @pytest.mark.parametrize(("seller", "buyer"), [
+        ("Sales Lead", "Prospect"),
+        ("Customer Success Manager", "Customer"),
+        ("Rep", "Jim Leadbetter"),
+        ("Prep Cook", "Prospect"),
+        ("Sales", "Customer VP Sales"),
+    ])
+    def test_two_speakers_never_land_on_the_same_side(self, seller, buyer):
+        transcript = infer_roles(_labelled(seller, buyer))
+        assert [s.role for s in transcript.segments] == [
+            SpeakerRole.REP, SpeakerRole.PROSPECT,
+        ]
 
 
 # -- Signals and objections ----------------------------------------------
@@ -1007,3 +1072,146 @@ class TestObjectionsSettledByABooking:
     ):
         analysis = analyse(engine, "Rep: Thanks for the time.\n" + call)
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+
+def _call(*lines: tuple[str, str], seconds: tuple[float, ...] | None = None) -> str:
+    """A JSON transcript, back to back when ``seconds`` gives cue lengths."""
+    segments: list[dict[str, object]] = []
+    clock = 0.0
+    for i, (speaker, text) in enumerate(lines):
+        segment: dict[str, object] = {"speaker": speaker, "text": text}
+        if seconds is not None:
+            segment |= {"start": clock, "end": clock + seconds[i]}
+            clock += seconds[i]
+        segments.append(segment)
+    return json.dumps({"segments": segments})
+
+
+class TestMultiPartyCalls:
+    """Issue #44: a call is not two-party because two speakers were picked.
+
+    Ranking the top two speakers and dropping the rest turned a rep, a sales
+    engineer and a buyer into a confident split between the first two.
+    """
+
+    REP = ("I'm calling from Northwind, does that make sense, and what are you "
+           "running for your data pipelines today?")
+    ENGINEER = ("Our platform watches the jobs and restarts them, let me walk you "
+                "through how the scheduler handles a failure.")
+    BUYER = ("We currently run eighty pipelines by hand, our team is two people, "
+             "and we have budget approved to fix it.")
+
+    def roles(self, content: str) -> dict[str, SpeakerRole]:
+        transcript = infer_roles(parse_transcript(content))
+        return {s.speaker: s.role for s in transcript.segments}
+
+    def test_several_labelled_people_per_side(self, engine):
+        content = _call(
+            ("Rep", self.REP), ("Prospect", self.BUYER),
+            ("Sales Engineer", self.ENGINEER), ("Customer 2", self.BUYER),
+        )
+        assert self.roles(content) == {
+            "Rep": SpeakerRole.REP,
+            "Sales Engineer": SpeakerRole.REP,
+            "Prospect": SpeakerRole.PROSPECT,
+            "Customer 2": SpeakerRole.PROSPECT,
+        }
+        talk = analyse(engine, content).talk_metrics
+        assert talk.roles_uncertain is False
+        assert talk.rep_talk_ratio + talk.prospect_talk_ratio == pytest.approx(1.0)
+
+    THREE_UNLABELLED = (
+        ("spk_0", REP), ("spk_2", BUYER), ("spk_1", ENGINEER),
+        ("spk_0", REP), ("spk_2", BUYER), ("spk_1", ENGINEER),
+    )
+
+    def test_three_unlabelled_speakers_are_not_forced_into_two_sides(self):
+        assert set(self.roles(_call(*self.THREE_UNLABELLED)).values()) == {
+            SpeakerRole.UNKNOWN
+        }
+
+    @pytest.mark.parametrize("seconds", [None, (9.0, 8.0, 8.0, 9.0, 8.0, 8.0)])
+    def test_three_unlabelled_speakers_report_no_talk_ratio(self, engine, seconds):
+        analysis = analyse(engine, _call(*self.THREE_UNLABELLED, seconds=seconds))
+        assert analysis.talk_metrics.roles_uncertain is True
+        assert analysis.talk_metrics.rep_talk_ratio == 0.0
+        assert analysis.talk_metrics.prospect_talk_ratio == 0.0
+        assert analysis.dynamics.available is (seconds is not None)
+        assert analysis.dynamics.rep_talk_time_ratio is None
+        assert analysis.dynamics.prospect_share_by_third is None
+        assert not any("Talk balance" in b for b in analysis.summary.bullets)
+        engagement = next(
+            c for c in analysis.lead_score.components if c.name == "engagement"
+        )
+        assert engagement.raw == 0.5
+
+        warning = next(w for w in analysis.metadata.warnings if "side" in w)
+        assert "100%" in warning
+        assert "Sales Engineer" in warning  # shows how to label a third person
+
+    @pytest.mark.parametrize("names", [("spk_0", "spk_1"), ("Rep", "Dana"),
+                                       ("Rep", "Prospect")])
+    @pytest.mark.parametrize("seconds", [None, (9.0, 8.0, 1.5, 9.0, 8.0)])
+    def test_a_stray_line_leaves_a_two_party_result_alone(
+        self, engine, names, seconds
+    ):
+        rep, buyer = names
+        content = _call(
+            (rep, self.REP), (buyer, self.BUYER), ("spk_9", "Sorry, wrong room."),
+            (rep, self.REP), (buyer, self.BUYER), seconds=seconds,
+        )
+        assert self.roles(content) == {
+            rep: SpeakerRole.REP,
+            buyer: SpeakerRole.PROSPECT,
+            "spk_9": SpeakerRole.UNKNOWN,
+        }
+        analysis = analyse(engine, content)
+        assert analysis.talk_metrics.roles_uncertain is False
+        assert 0.3 < analysis.talk_metrics.rep_talk_ratio < 0.7
+        if seconds is not None:
+            assert analysis.dynamics.rep_talk_time_ratio == pytest.approx(18 / 34, abs=1e-3)
+        assert not any("side" in w for w in analysis.metadata.warnings)
+
+    def test_a_substantial_unlabelled_third_person_withholds_only_the_ratio(
+        self, engine
+    ):
+        """The labels still say who the rep and prospect are, so signals keep
+        their attribution. It is the split between them that is unknowable."""
+        content = _call(
+            ("Rep", self.REP), ("Prospect", self.BUYER), ("Jordan", self.ENGINEER),
+            seconds=(9.0, 8.0, 8.0),
+        )
+        assert self.roles(content)["Prospect"] is SpeakerRole.PROSPECT
+        analysis = analyse(engine, content)
+        assert analysis.talk_metrics.roles_uncertain is True
+        assert analysis.dynamics.rep_talk_time_ratio is None
+        assert analysis.dynamics.rep_talk_seconds == pytest.approx(9.0)
+        warning = next(w for w in analysis.metadata.warnings if "side" in w)
+        assert "Jordan" in warning
+        assert "Prospect," not in warning.split(".")[0]
+
+    def test_airtime_counts_even_when_few_words_were_transcribed(self, engine):
+        """A third voice holding the floor in a poorly transcribed stretch is
+        a small share of the words and a large share of the call."""
+        analysis = analyse(engine, _call(
+            ("Rep", self.REP), ("Prospect", self.BUYER), ("Jordan", "Right, so."),
+            seconds=(9.0, 8.0, 30.0),
+        ))
+        assert analysis.talk_metrics.roles_uncertain is True
+        assert analysis.dynamics.rep_talk_time_ratio is None
+
+    def test_a_known_reps_monologue_is_still_flagged(self, engine):
+        """Its length is measured, not a ratio, so doubt about a third person
+        must not quietly remove the penalty."""
+        analysis = analyse(engine, _call(
+            ("Rep", self.REP), ("Prospect", self.BUYER), ("Jordan", self.ENGINEER),
+            seconds=(200.0, 40.0, 60.0),
+        ))
+        assert analysis.talk_metrics.roles_uncertain is True
+        assert RiskFlag.REP_MONOLOGUE in analysis.lead_score.risks
+        assert RiskFlag.LOW_ENGAGEMENT not in analysis.lead_score.risks
+
+    def test_an_undiarised_transcript_is_marked_uncertain_too(self, engine):
+        analysis = analyse(engine, "We discussed pricing and it went well.")
+        assert analysis.talk_metrics.roles_uncertain is True
+        assert any("could not be inferred" in w for w in analysis.metadata.warnings)

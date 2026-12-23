@@ -117,12 +117,15 @@ async def export_csv(
         analysis = call.analysis
         if analysis:
             unaddressed = [o for o in analysis.objections if not o.addressed]
+            talk = analysis.talk_metrics
             row.update({
                 "confidence": analysis.lead_score.confidence,
                 "outcome_confidence": analysis.outcome.confidence,
                 "sentiment_trend": analysis.sentiment.trend,
-                "rep_talk_ratio": analysis.talk_metrics.rep_talk_ratio,
-                "prospect_talk_ratio": analysis.talk_metrics.prospect_talk_ratio,
+                "rep_talk_ratio": "" if talk.roles_uncertain else talk.rep_talk_ratio,
+                "prospect_talk_ratio": (
+                    "" if talk.roles_uncertain else talk.prospect_talk_ratio
+                ),
                 "signals": "|".join(s.type.value for s in analysis.signals),
                 "objections": "|".join(o.category.value for o in analysis.objections),
                 "unaddressed_objections": "|".join(

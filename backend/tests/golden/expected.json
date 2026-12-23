@@ -70,6 +70,16 @@
       "outcome": "meeting_booked",
       "score": 72.4
     },
+    "backend/tests/golden/cases/three-speakers-labelled.vtt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 47.8
+    },
+    "backend/tests/golden/cases/three-speakers-unlabelled.vtt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 40.4
+    },
     "backend/tests/golden/cases/told-incumbent-not-renewing.txt": {
       "band": "warm",
       "outcome": "meeting_booked",

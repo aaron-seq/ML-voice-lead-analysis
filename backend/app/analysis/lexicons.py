@@ -384,6 +384,23 @@ PROSPECT_MARKERS: frozenset[str] = frozenset({
     "who else uses", "can it", "does it",
 })
 
+# What people say to show they are listening, without wanting the floor. Used by
+# `analysis.dynamics`, where an utterance qualifies only if *every* word of it is
+# covered, so "right, exactly" does and "right, but" does not.
+#
+# "no", "wait", "sorry" and questions are left out on purpose: said over someone,
+# they are how an interruption starts. "huh" and "hum" are what transcript
+# cleaning leaves of "uh-huh" and "um-hum".
+BACKCHANNELS: frozenset[str] = frozenset({
+    "mm", "mmm", "mhm", "hm", "hmm", "huh", "hum", "ah", "oh", "aha", "wow",
+    "yeah", "yes", "yep", "yup", "ok", "okay", "alright", "all right",
+    "right", "that's right", "sure", "for sure", "exactly", "absolutely",
+    "definitely", "totally", "of course", "true", "correct", "indeed",
+    "got it", "gotcha", "understood", "i see", "i understand",
+    "makes sense", "that makes sense", "fair enough", "interesting",
+    "great", "good", "nice", "cool", "perfect",
+})
+
 # Words with no analytical value, removed before topic extraction.
 #
 # Note the collapsed contraction forms (thats, ill, weve, dont ...). Tokenising

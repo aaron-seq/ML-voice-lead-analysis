@@ -154,6 +154,8 @@ counts.
   "turn_count": 16,
   "interruptions_by_rep": 1,
   "interruptions_by_prospect": 0,
+  "backchannels_by_rep": 0,
+  "backchannels_by_prospect": 0,
   "overtalk_seconds": 5.7,
   "rep_speech_rate_wpm": 123.5,
   "prospect_speech_rate_wpm": 119.6,
@@ -176,8 +178,11 @@ For an untimed transcript the block reports why:
 ```
 
 `interruptions_by_rep: 0` is a measurement, not missing data — render against
-`available`, never truthiness. Meanings and the scoring position of each field
-are in [SCORING.md](SCORING.md#conversation-dynamics).
+`available`, never truthiness. In an available block, a `null` talk ratio or
+interruption count means it is
+[uncertain who is on which side](SCORING.md#when-the-sides-are-uncertain).
+Meanings and the scoring position of each field are in
+[SCORING.md](SCORING.md#conversation-dynamics).
 
 ### `PATCH /api/v1/calls/{call_id}`  *(analyst)*
 
