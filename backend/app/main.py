@@ -161,10 +161,15 @@ def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(CallSenseError)
     async def handle_domain_error(request: Request, exc: CallSenseError):
         payload = exc.to_dict()
-        payload["request_id"] = _request_id(request)
-
         if exc.status_code >= 500:
+            # The message can hold a path, a bucket or a driver error. The code
+            # says which dependency failed; the log has the rest.
             logger.exception("Unhandled domain error: %s", exc.message)
+            payload = {
+                "code": exc.code,
+                "message": "The server could not complete the request.",
+            }
+        payload["request_id"] = _request_id(request)
 
         headers = {}
         retry_after = exc.context.get("retry_after_seconds")

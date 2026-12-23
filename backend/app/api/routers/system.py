@@ -10,6 +10,7 @@ failure mode this separation prevents.
 
 from __future__ import annotations
 
+import logging
 import time
 
 from fastapi import APIRouter, Response, status
@@ -21,6 +22,7 @@ from app.core.errors import NotFoundError
 from app.core.metrics import registry
 from app.db.session import check_health as check_database
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["System"])
 
 _STARTED_AT = time.monotonic()
@@ -47,28 +49,27 @@ async def readiness(
     """Verify every dependency needed to serve requests.
 
     Returns 503 when a hard dependency is down so a load balancer stops
-    routing to this instance.
+    routing to this instance. The reason goes to the log, not the response:
+    this endpoint is unauthenticated.
     """
-    components: dict[str, HealthComponent] = {}
+    checks = {
+        "database": await check_database(),
+        "storage": await blobs.health(),
+        "engine": (True, ""),
+    }
+    for name, (ok, detail) in checks.items():
+        if not ok:
+            logger.warning("Not ready: %s: %s", name, detail)
 
-    db_ok, db_detail = await check_database()
-    components["database"] = HealthComponent(ok=db_ok, detail=db_detail)
-
-    store_ok, store_detail = await blobs.health()
-    components["storage"] = HealthComponent(ok=store_ok, detail=store_detail)
-
-    components["engine"] = HealthComponent(ok=True, detail="lexicon-v1")
-
-    healthy = all(component.ok for component in components.values())
+    healthy = all(ok for ok, _ in checks.values())
     if not healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return HealthResponse(
         status="healthy" if healthy else "unhealthy",
         version=settings.app_version,
-        environment=settings.environment.value,
         uptime_seconds=_uptime(),
-        components=components,
+        components={name: HealthComponent(ok=ok) for name, (ok, _) in checks.items()},
     )
 
 
@@ -110,7 +111,6 @@ async def root(settings: SettingsDep) -> dict:
     return {
         "service": settings.app_name,
         "version": settings.app_version,
-        "environment": settings.environment.value,
         "docs": settings.docs_url,
         "health": "/health/ready",
         "api": settings.api_prefix,

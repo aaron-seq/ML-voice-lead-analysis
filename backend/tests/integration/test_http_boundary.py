@@ -64,6 +64,47 @@ class TestUnhandledExceptions:
             "Unhandled exception on /boom/bug"
         ]
 
+    def test_a_dependency_failure_keeps_its_code_but_not_its_message(
+        self, raising, caplog
+    ):
+        caplog.set_level(logging.WARNING)
+        response = raising.get("/boom/storage")
+
+        assert response.status_code == 502
+        assert response.json()["code"] == "storage_error"
+        assert "/srv/blobs" not in response.text
+        assert "parsed/x" not in response.text
+        assert "Failed to read /srv/blobs/x" in caplog.text
+
+
+class TestReadiness:
+    """Unauthenticated, so it says which component failed but not why."""
+
+    def test_the_reason_is_logged_not_returned(self, client, caplog):
+        async def failing() -> tuple[bool, str]:
+            return False, "AccessDenied: bucket acme-calls"
+
+        caplog.set_level(logging.WARNING)
+        client.app.state.blob_store.health = failing
+        response = client.get("/health/ready")
+
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "unhealthy"
+        assert body["components"] == {
+            "database": {"ok": True},
+            "storage": {"ok": False},
+            "engine": {"ok": True},
+        }
+        assert "acme-calls" not in response.text
+        assert "acme-calls" in caplog.text
+
+    def test_nothing_about_the_deployment_is_returned(self, client, settings):
+        for path in ("/health/ready", "/health", "/"):
+            body = client.get(path).text
+            assert str(settings.storage_local_path) not in body
+            assert "environment" not in body
+
 
 class TestBodyLimit:
     """The limit applies to the bytes received, before auth and parsing."""

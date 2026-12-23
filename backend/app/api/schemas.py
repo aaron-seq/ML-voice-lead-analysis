@@ -133,12 +133,10 @@ class AnalyseTextResponse(BaseModel):
 
 class HealthComponent(BaseModel):
     ok: bool
-    detail: str
 
 
 class HealthResponse(BaseModel):
-    status: str = Field(description="'healthy', 'degraded' or 'unhealthy'")
+    status: str = Field(description="'healthy' or 'unhealthy'")
     version: str
-    environment: str
     uptime_seconds: float
     components: dict[str, HealthComponent]
