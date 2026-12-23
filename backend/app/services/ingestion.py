@@ -10,11 +10,12 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from contextlib import suppress
 
 from anyio import CapacityLimiter, to_thread
 
 from app.analysis.engine import AnalysisEngine
-from app.core.errors import CallSenseError
+from app.core.errors import CallSenseError, StorageError
 from app.core.metrics import record_ingestion_failure
 from app.db.repository import AuditRepository, CallRepository
 from app.domain.models import AnalysisStatus, Call, CallAnalysis, Transcript
@@ -99,27 +100,34 @@ class IngestionService:
         call_id = new_call_id()
         raw = content.encode("utf-8") if isinstance(content, str) else content
 
-        blob_key = f"transcripts/{call_id}"
-        source_uri = await self._blobs.put(blob_key, raw, "text/plain; charset=utf-8")
+        # The row comes first. Without one nobody could find the transcript, or
+        # delete it, if the server stopped in between.
+        await self._repo.create(
+            call_id=call_id,
+            title=title,
+            source_format="unknown",
+            owner=owner,
+            tags=tags,
+        )
+        await self._repo.commit()
 
+        # Locks the row: a delete waits until there is a transcript to delete.
+        await self._repo.mark_status(call_id, AnalysisStatus.PENDING)
+        key = f"transcripts/{call_id}"
         try:
-            await self._repo.create(
-                call_id=call_id,
-                title=title,
-                source_format="unknown",
-                source_uri=source_uri,
-                owner=owner,
-                tags=tags,
-            )
-            # Also ends the transaction: SQLite allows one writer at a time, so
-            # keeping it open during the analysis would block every other write.
-            await self._repo.commit()
+            source_uri = await self._blobs.put(key, raw, "text/plain; charset=utf-8")
         except BaseException:
-            # Without a row nobody could find this transcript, or delete it.
-            await self._delete_blobs(call_id)
+            await self._repo.delete(call_id)
+            with suppress(StorageError):  # A write that timed out may have arrived.
+                await self._blobs.delete(key)
+            await self._repo.commit()
             raise
 
         try:
+            await self._repo.set_source_uri(call_id, source_uri)
+            # Also ends the transaction: SQLite allows one writer at a time, so
+            # keeping it open during the analysis would block every other write.
+            await self._repo.commit()
             transcript, analysis = await analyse_transcript(
                 self._engine, raw, call_id, filename
             )
@@ -139,8 +147,7 @@ class IngestionService:
                     principal_id,
                     "call.ingest",
                     call_id,
-                    {"title": title, "format": transcript.source_format,
-                     "words": transcript.word_count},
+                    {"format": transcript.source_format, "words": transcript.word_count},
                 )
             await self._repo.commit()
         except Exception as exc:
@@ -234,11 +241,13 @@ class IngestionService:
         if self._audit:
             await self._audit.record(principal_id, "call.delete", call_id, {})
 
+        # Locks the row, so that nothing is stored for this call meanwhile. It is
+        # committed last: if the storage fails, the call stays and can be deleted
+        # again. The parsed transcript goes first, as it can be made again.
         await self._repo.delete(call_id)
-        # The transcript cannot be recovered, so it goes only once the row's
-        # deletion is certain.
+        await self._blobs.delete(f"parsed/{call_id}")
+        await self._blobs.delete(f"transcripts/{call_id}")
         await self._repo.commit()
-        await self._delete_blobs(call_id)
 
     async def _record_failure(
         self, call_id: str, principal_id: str, action: str, exc: Exception
@@ -269,12 +278,3 @@ class IngestionService:
                 {"status": "failed", "reason": getattr(exc, "code", "unexpected_error")},
             )
         await self._repo.commit()
-
-    async def _delete_blobs(self, call_id: str) -> None:
-        for key in (f"transcripts/{call_id}", f"parsed/{call_id}"):
-            try:
-                await self._blobs.delete(key)
-            except Exception:
-                # There is no row; an orphaned blob is a cleanup task, not a
-                # reason to fail the user's delete.
-                logger.warning("Failed to delete blob", extra={"key": key})

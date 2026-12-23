@@ -152,7 +152,6 @@ class CallRepository:
         call_id: str,
         title: str,
         source_format: str,
-        source_uri: str | None = None,
         owner: str | None = None,
         tags: list[str] | None = None,
     ) -> Call:
@@ -160,7 +159,6 @@ class CallRepository:
             id=call_id,
             title=title,
             source_format=source_format,
-            source_uri=source_uri,
             owner=owner,
             tags=tags or [],
             status=AnalysisStatus.PENDING.value,
@@ -168,6 +166,11 @@ class CallRepository:
         self._session.add(record)
         await self._session.flush()
         return self._to_domain(record)
+
+    async def set_source_uri(self, call_id: str, source_uri: str) -> None:
+        record = await self._require(call_id)
+        record.source_uri = source_uri
+        await self._flush(call_id)
 
     async def attach_analysis(
         self,

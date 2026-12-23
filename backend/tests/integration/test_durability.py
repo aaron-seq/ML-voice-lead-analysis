@@ -7,6 +7,7 @@ service or the repository, so the code under test is the code that ships.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +40,11 @@ def blobs(settings) -> Path:
 def stored(blobs: Path) -> set[str]:
     """Ids of the raw transcripts on disk."""
     return {path.name for path in (blobs / "transcripts").glob("*")}
+
+
+def files(blobs: Path) -> list[Path]:
+    """Everything in blob storage, parsed transcripts included."""
+    return [path for path in blobs.rglob("*") if path.is_file()]
 
 
 @contextmanager
@@ -83,24 +89,35 @@ class TestSuccessMeansCommitted:
         after = client.get(f"{API}/calls/{call['id']}").json()
         assert after["updated_at"] == call["updated_at"]
 
-    def test_a_failed_delete_keeps_the_transcript(self, client, blobs):
-        """The transcript has no other copy: it may only go after the row has."""
+    def test_delete(self, client, blobs):
+        """The transcript is gone by then, so the call has to stay deletable."""
         call_id = create_call(client)["id"]
         with failing_commits():
             response = client.delete(f"{API}/calls/{call_id}")
         assert response.status_code == 500
-        detail = client.get(f"{API}/calls/{call_id}?include_transcript=true").json()
-        assert detail["transcript"] is not None
-        assert stored(blobs) == {call_id}
+        assert client.get(f"{API}/calls/{call_id}").status_code == 200
 
-    def test_delete_succeeds_when_only_the_blob_cannot_be_removed(self, client, blobs):
-        """The call is gone, which is what was asked for; the leftover is logged."""
-        call_id = create_call(client)["id"]
-        blob = blobs / "transcripts" / call_id
-        blob.unlink()
-        blob.mkdir()  # unlink() on a directory fails, for root as well
         assert client.delete(f"{API}/calls/{call_id}").status_code == 204
         assert client.get(f"{API}/calls/{call_id}").status_code == 404
+        assert files(blobs) == []
+
+    def test_delete_fails_while_the_transcript_cannot_be_removed(self, client, blobs):
+        """204 means that it is gone. Until then the call stays, to be tried again."""
+        call = create_call(client)
+        url = f"{API}/calls/{call['id']}"
+        blob = blobs / "transcripts" / call["id"]
+        blob.unlink()
+        blob.mkdir()  # unlink() on a directory fails, for root as well
+
+        assert client.delete(url).status_code == 502
+        assert client.get(url).json() == call
+        actions = [event["action"] for event in client.get(f"{API}/audit").json()]
+        assert actions == ["call.ingest"]
+
+        blob.rmdir()  # the storage works again
+        assert client.delete(url).status_code == 204
+        assert client.get(url).status_code == 404
+        assert files(blobs) == []
 
 
 TIMED = """{"segments": [
@@ -119,6 +136,56 @@ class TestNothingIsLeftBehind:
                 f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
             )
         assert stored(blobs) == set()
+
+    def test_no_call_remains_when_the_transcript_cannot_be_written(self, client, blobs):
+        (blobs / "transcripts").write_text("a file where a directory should be")
+        response = client.post(
+            f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+        )
+        assert response.status_code == 502
+        assert client.get(f"{API}/calls").json()["items"] == []
+
+    def test_a_call_can_be_found_before_its_transcript_is_stored(
+        self, client, monkeypatch
+    ):
+        """So that nothing is lost track of if the server stops in between."""
+        store = client.app.state.blob_store
+        put, found = store.put, []
+
+        async def look_then_put(key, *args):
+            async with session_module.session_scope() as other:
+                found.append(await CallRepository(other).exists(key.split("/")[1]))
+            return await put(key, *args)
+
+        monkeypatch.setattr(store, "put", look_then_put)
+        create_call(client)
+        assert found == [True, True]
+
+    def test_a_deletion_while_the_transcript_is_being_stored(
+        self, client, blobs, monkeypatch
+    ):
+        store = client.app.state.blob_store
+        put = store.put
+
+        with ThreadPoolExecutor(1) as pool:
+            deletions = []
+
+            async def delete_then_put(key, *args):
+                if key.startswith("transcripts/"):
+                    url = f"{API}/calls/{key.split('/')[1]}"
+                    deletions.append(pool.submit(client.delete, url))
+                    await asyncio.sleep(0.3)  # Long enough for it to get going.
+                return await put(key, *args)
+
+            monkeypatch.setattr(store, "put", delete_then_put)
+            response = client.post(
+                f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+            )
+            assert deletions[0].result().status_code == 204
+
+        assert response.status_code in (201, 404)  # Either may finish first.
+        assert client.get(f"{API}/calls").json()["items"] == []
+        assert files(blobs) == []
 
     @pytest.mark.parametrize("field", ["title", "owner"])
     def test_nul_is_refused_before_anything_is_stored(self, client, blobs, field):
@@ -251,6 +318,17 @@ class TestAuditTrail:
             ("call.update", {"fields": ["title", "tags"]})
         ]
 
+    def test_no_event_repeats_the_title(self, client):
+        """Events outlive the call, and a title can name the customer."""
+        call_id = create_call(client, title="Acme renewal")["id"]
+        client.post(f"{API}/calls/{call_id}/reanalyse")
+        client.patch(f"{API}/calls/{call_id}", json={"title": "Acme again"})
+        client.get(f"{API}/export/calls.csv")
+        client.delete(f"{API}/calls/{call_id}")
+        log = client.get(f"{API}/audit")
+        assert len(log.json()) == 5
+        assert "Acme" not in log.text
+
     def test_an_edit_that_changes_nothing_is_not_an_event(self, client):
         call_id = create_call(client, title="Acme")["id"]
         client.patch(f"{API}/calls/{call_id}", json={"title": "Acme"})
@@ -339,4 +417,4 @@ class TestWhileAnAnalysisRuns:
         assert client.delete(f"{API}/calls/{call['id']}").status_code == 204
         release.set()
         assert analysis.result().status_code == 404
-        assert [path for path in blobs.rglob("*") if path.is_file()] == []
+        assert files(blobs) == []
