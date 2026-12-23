@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Without both of these `next dev` writes an AGENTS.md here.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // The dashboard is a pure API client; no server-side data fetching, so it
   // can be deployed as a static export or behind any Node host.
   //
