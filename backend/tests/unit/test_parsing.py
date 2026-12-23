@@ -272,13 +272,25 @@ class TestSpeechIsNeverDropped:
             "Prospect: Let's say\n"
             "at 10:30 on Monday, see\n"
             "https://example.com and\n"
-            "the thing is: bring pricing\n"
+            "the thing is: bring\n"
+            "pricing: that matters\n"
             "Rep: Will do.\n"
         )[1] == (
             "Prospect",
             "Let's say at 10:30 on Monday, see https://example.com and "
-            "the thing is: bring pricing",
+            "the thing is: bring pricing: that matters",
         )
+
+    def test_cue_text_with_a_colon_is_not_a_speaker(self):
+        cue = "00:0{}.000 --> 00:0{}.500\n{}\n\n"
+        said = ["<b>Rep:</b> When?", "at 10:30, and", "the thing is: price", "Rep: Ok."]
+        content = "WEBVTT\n\n" + "".join(
+            cue.format(i, i, text) for i, text in enumerate(said)
+        )
+        assert turns(content) == [
+            ("Rep", "When?"), ("unknown", "at 10:30, and"),
+            ("unknown", "the thing is: price"), ("Rep", "Ok."),
+        ]
 
     def test_text_above_the_first_label_is_kept(self):
         assert turns("so we begin\nRep: Hello.\nProspect: Hi.\n") == [

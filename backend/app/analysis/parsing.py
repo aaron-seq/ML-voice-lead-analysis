@@ -277,6 +277,50 @@ def parse_json(payload: dict[str, Any]) -> Transcript:
 
 
 # --------------------------------------------------------------------------
+# Speaker labels
+# --------------------------------------------------------------------------
+
+
+def _clean_lines(content: str) -> list[str]:
+    return [" ".join(line.split()) for line in content.splitlines()]
+
+
+def _reads_as_name(label: str) -> bool:
+    """False for the start of a sentence, such as "and the thing is: price"."""
+    words = label.split()
+    return (
+        len(words) == 1
+        or not (words[0][0].islower() or words[-1][0].islower())
+        or STOPWORDS.isdisjoint(words)
+    )
+
+
+def _find_turns(pattern: re.Pattern[str], lines: list[str]) -> dict[int, re.Match[str]]:
+    """Lines that open a speaker's turn, by line number.
+
+    A label that recurs is a speaker. One that appears once must also carry
+    something and look like a name, with a capital where the recurring ones have
+    one. Otherwise it is a line of speech that happens to contain a colon.
+    """
+    matches = {i: m for i, line in enumerate(lines) if (m := pattern.match(line))}
+    seen = Counter(m["speaker"].lower() for m in matches.values())
+    recurring = {i: m for i, m in matches.items() if seen[m["speaker"].lower()] > 1}
+    capitalised = bool(recurring) and not any(
+        m["speaker"][0].islower() for m in recurring.values()
+    )
+
+    def is_speaker(match: re.Match[str]) -> bool:
+        name = match["speaker"]
+        return (
+            bool(match["text"] or match["ts"])
+            and _reads_as_name(name)
+            and not (capitalised and name[0].islower())
+        )
+
+    return {i: m for i, m in matches.items() if i in recurring or is_speaker(m)}
+
+
+# --------------------------------------------------------------------------
 # Subtitles
 # --------------------------------------------------------------------------
 
@@ -290,7 +334,7 @@ def _subtitle_cues(
     separated from its cue by a blank line still belongs to that cue.
     """
     # Padded so that the lines around the first and last line can be inspected.
-    lines = ["", *(line.strip() for line in content.splitlines()), "", ""]
+    lines = ["", *_clean_lines(content), "", ""]
     timings = [_VTT_CUE_RE.search(line) for line in lines]
     cues: list[tuple[re.Match[str], list[str]]] = []
     leading: list[str] = []
@@ -329,64 +373,30 @@ def parse_subtitles(content: str) -> Transcript:
     is_vtt = "WEBVTT" in content[:64].upper()
     raw: list[dict[str, Any]] = []
     for timing, lines in _subtitle_cues(content, is_vtt):
-        text = " ".join(lines).strip()
-        if not text:
-            continue
-
-        speaker = "unknown"
+        text = " ".join(lines)
         voice = _VTT_VOICE_RE.search(text)
-        if voice:
-            speaker = voice.group(1).strip()
-            text = _VTT_VOICE_RE.sub("", text)
-        text = _VTT_TAG_RE.sub("", text)
-
-        # A leading "Name:" inside the cue is a common diarisation convention.
-        inline = _SPEAKER_LINE_RE.match(text)
-        if speaker == "unknown" and inline and len(inline.group("speaker")) <= 25:
-            speaker = inline.group("speaker").strip()
-            text = inline.group("text")
-
+        text = _VTT_TAG_RE.sub("", _VTT_VOICE_RE.sub("", text))
         raw.append({
-            "speaker": speaker,
-            "text": text,
+            "speaker": voice.group(1).strip() if voice else "unknown",
+            "text": text.strip(),
             "start_s": _timestamp_to_seconds(timing.group("start")),
             "end_s": _timestamp_to_seconds(timing.group("end")),
         })
 
     if not raw:
         raise UnsupportedFormatError("No subtitle cues found")
+
+    # A leading "Name:" inside the cue is a common diarisation convention.
+    labels = _find_turns(_SPEAKER_LINE_RE, [cue["text"] for cue in raw])
+    for i, label in labels.items():
+        if raw[i]["speaker"] == "unknown" and len(label["speaker"]) <= 25:
+            raw[i].update(speaker=label["speaker"], text=label["text"])
     return _finalise(raw, "vtt" if is_vtt else "srt")
 
 
 # --------------------------------------------------------------------------
 # Plain text
 # --------------------------------------------------------------------------
-
-
-def _reads_as_name(label: str) -> bool:
-    """False for the start of a sentence, such as "and the thing is: price"."""
-    words = label.split()
-    return (
-        len(words) == 1
-        or not (words[0][0].islower() or words[-1][0].islower())
-        or STOPWORDS.isdisjoint(words)
-    )
-
-
-def _find_turns(pattern: re.Pattern[str], lines: list[str]) -> dict[int, re.Match[str]]:
-    """Lines that open a speaker's turn, by line number.
-
-    A label that recurs is a speaker. One that appears once must also look like
-    a name and carry something, or it is a line of speech that has a colon.
-    """
-    matches = {i: m for i, line in enumerate(lines) if (m := pattern.match(line))}
-    seen = Counter(m["speaker"].lower() for m in matches.values())
-    return {
-        i: m
-        for i, m in matches.items()
-        if seen[m["speaker"].lower()] > 1
-        or ((m["text"] or m["ts"]) and _reads_as_name(m["speaker"]))
-    }
 
 
 def parse_text(content: str) -> Transcript:
@@ -400,7 +410,7 @@ def parse_text(content: str) -> Transcript:
     at a fixed width. Text above the first label joins the first turn: nothing
     in the file is left out.
     """
-    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    lines = [line for line in _clean_lines(content) if line]
     if not lines:
         raise EmptyTranscriptError("Transcript is empty")
 
