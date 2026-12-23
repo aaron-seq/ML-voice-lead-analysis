@@ -7,6 +7,7 @@ that fail should be the ones describing behaviour that genuinely changed.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -148,6 +149,43 @@ class TestRoleInference:
             "We talked about pricing. It went well. They seemed interested."
         ))
         assert all(s.role is SpeakerRole.UNKNOWN for s in transcript.segments)
+
+
+# -- Typographic apostrophes ----------------------------------------------
+
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "transcripts"
+
+
+class TestTypographicApostrophes:
+    """Word, macOS and many dialers write U+2019 where the lexicons have '."""
+
+    APOSTROPHES = pytest.mark.parametrize("mark", ["\u2018", "\u2019", "\u02bc"])
+
+    @APOSTROPHES
+    def test_tokens_match_the_straight_form(self, mark):
+        assert tokenize(f"We don{mark}t, I{mark}ll") == tokenize("We don't, I'll")
+
+    @APOSTROPHES
+    def test_negation_is_still_seen(self, mark):
+        transcript = infer_roles(parse_transcript(
+            f"Rep: What about budget?\nProspect: We don{mark}t have budget approved.\n"
+        ))
+        assert SignalType.BUDGET not in {s.type for s in detect_signals(transcript)}
+
+    @pytest.mark.parametrize("path", sorted(EXAMPLES.iterdir()), ids=lambda p: p.name)
+    def test_examples_analyse_the_same_either_way(self, engine, path):
+        straight = path.read_text(encoding="utf-8")
+        assert "'" in straight
+        a = analyse(engine, straight)
+        b = analyse(engine, straight.replace("'", "\u2019"))
+        assert (b.lead_score, b.outcome.label) == (a.lead_score, a.outcome.label)
+        assert [s.strength for s in b.signals] == [s.strength for s in a.signals]
+
+    def test_quotes_keep_the_original_character(self, engine):
+        analysis = analyse(
+            engine, "Rep: Hello?\nProspect: We\u2019re struggling with reporting.\n"
+        )
+        assert "\u2019" in analysis.signals[0].evidence[0].quote
 
 
 # -- Signals and objections ----------------------------------------------

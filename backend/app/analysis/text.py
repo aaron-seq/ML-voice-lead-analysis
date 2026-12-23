@@ -15,6 +15,9 @@ from dataclasses import dataclass
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])|\n+")
+# Word, macOS and many dialers write typographic apostrophes. They are folded for
+# matching only: the transcript and every quote keep what the source wrote.
+_APOSTROPHES = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
 _CONTRACTIONS = {
     "won't": "will not", "can't": "cannot", "n't": " not",
     "'re": " are", "'ve": " have", "'ll": " will", "'m": " am",
@@ -27,7 +30,8 @@ def tokenize(text: str) -> list[str]:
     Apostrophes are removed rather than split so that "don't" -> "dont" matches
     the negator list, which stores the collapsed forms.
     """
-    return [t.replace("'", "") for t in _WORD_RE.findall(text.lower())]
+    normalised = text.translate(_APOSTROPHES).lower()
+    return [t.replace("'", "") for t in _WORD_RE.findall(normalised)]
 
 
 def split_sentences(text: str) -> list[str]:

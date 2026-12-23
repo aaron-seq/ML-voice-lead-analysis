@@ -33,7 +33,12 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # 1.2.0: a rejection the prospect later reverses by agreeing a concrete meeting
 # no longer disqualifies the call (issue #40). Calls with that pattern move from
 # DISQUALIFIED to their computed band; nothing else moves.
-ENGINE_VERSION = "1.2.0"
+#
+# 1.3.0: typographic apostrophes match like straight ones, negation stops at the
+# end of a sentence, and the parser keeps speech it used to drop (wrapped lines,
+# name-and-timestamp headers, numeric cues, AWS punctuation). Transcripts with
+# none of these score as before.
+ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
 # `CallAnalysis.dynamics` with a default is additive -- rows written under
