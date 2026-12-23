@@ -14,10 +14,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import delete, event, text
 
 from app.analysis.engine import AnalysisEngine
 from app.db import session as session_module
+from app.db.models import CallRecord
+from app.db.repository import CallRepository
 from tests.conftest import QUALIFIED_CALL
 from tests.integration.test_api import API, create_call
 
@@ -138,6 +140,10 @@ class TestNothingIsLeftBehind:
         response = client.get(f"{API}/calls", params={field: "\x00"})
         assert response.status_code == 422
 
+    def test_nul_in_an_id_and_a_page_beyond_64_bits_are_refused(self, client):
+        assert client.get(f"{API}/calls/%00").status_code == 422
+        assert client.get(f"{API}/calls?page=100000000000000000000").status_code == 422
+
     @pytest.mark.parametrize("value", ["Infinity", "1e999", '"inf"', "NaN", "-5"])
     def test_an_impossible_timing_is_stored_as_none(self, client, value):
         """PostgreSQL's JSON has no Infinity or NaN."""
@@ -161,6 +167,28 @@ class TestNothingIsLeftBehind:
         assert call["status"] == "failed"
         assert call["lead_score"] is None
         assert stored(blobs) == {call["id"]}
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [
+    ("PATCH", "", {"title": "new"}), ("POST", "/reanalyse", None),
+])
+def test_losing_a_race_with_a_delete_is_a_404(client, monkeypatch, method, path, body):
+    """The row goes between being read and being written."""
+    call = create_call(client)
+    read = CallRepository._require
+    reads = []
+
+    async def read_then_lose_it(self, call_id):
+        record = await read(self, call_id)
+        reads.append(call_id)
+        if len(reads) == 2:  # The first is the check that the call exists.
+            async with session_module.session_scope() as other:
+                await other.execute(delete(CallRecord).where(CallRecord.id == call_id))
+        return record
+
+    monkeypatch.setattr(CallRepository, "_require", read_then_lose_it)
+    response = client.request(method, f"{API}/calls/{call['id']}{path}", json=body)
+    assert (response.status_code, len(reads)) == (404, 2)
 
 
 class TestFailureMessages:

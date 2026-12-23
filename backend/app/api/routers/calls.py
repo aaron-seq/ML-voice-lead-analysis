@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile, status
 
 from app.api.deps import (
     AuditRepoDep,
@@ -44,6 +44,8 @@ from app.services.ingestion import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["Calls"])
 
+CallId = Annotated[DbText, Path()]
+
 
 def _page_meta(page) -> PageMeta:
     return PageMeta(
@@ -64,7 +66,7 @@ def _page_meta(page) -> PageMeta:
 async def list_calls(
     principal: RequireViewer,
     repo: CallRepoDep,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     sort_by: Annotated[str, Query()] = "created_at",
     sort_desc: Annotated[bool, Query()] = True,
@@ -234,7 +236,7 @@ async def analyse_only(
     summary="Get one call with its full analysis",
 )
 async def get_call(
-    call_id: str,
+    call_id: CallId,
     principal: RequireViewer,
     repo: CallRepoDep,
     blobs: BlobStoreDep,
@@ -267,7 +269,7 @@ async def get_call(
     summary="Update call metadata",
 )
 async def update_call(
-    call_id: str,
+    call_id: CallId,
     payload: UpdateCallRequest,
     principal: RequireAnalyst,
     repo: CallRepoDep,
@@ -293,7 +295,7 @@ async def update_call(
     summary="Re-run the current engine over a stored call",
 )
 async def reanalyse_call(
-    call_id: str,
+    call_id: CallId,
     principal: RequireAnalyst,
     repo: CallRepoDep,
     audit: AuditRepoDep,
@@ -317,7 +319,7 @@ async def reanalyse_call(
     summary="Delete a call",
 )
 async def delete_call(
-    call_id: str,
+    call_id: CallId,
     principal: RequireAdmin,
     repo: CallRepoDep,
     audit: AuditRepoDep,

@@ -14,6 +14,8 @@ from typing import Any
 
 from sqlalchemy import Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.errors import NotFoundError
 from app.db.models import AuditEvent, CallRecord
@@ -103,6 +105,12 @@ class CallRepository:
     async def rollback(self) -> None:
         await self._session.rollback()
 
+    async def _flush(self, call_id: str) -> None:
+        try:
+            await self._session.flush()
+        except StaleDataError as exc:  # Deleted since this request read it.
+            raise NotFoundError(f"Call '{call_id}' not found", call_id=call_id) from exc
+
     # -- mapping ----------------------------------------------------------
 
     @staticmethod
@@ -185,7 +193,7 @@ class CallRepository:
         record.word_count = word_count
         record.engine_version = analysis.metadata.engine_version
         record.updated_at = utcnow()
-        await self._session.flush()
+        await self._flush(call_id)
         return self._to_domain(record)
 
     async def mark_status(
@@ -199,7 +207,7 @@ class CallRepository:
         record.status = status.value
         record.error = error
         record.updated_at = utcnow()
-        await self._session.flush()
+        await self._flush(call_id)
 
     async def update_metadata(
         self,
@@ -216,13 +224,13 @@ class CallRepository:
         if tags is not None:
             record.tags = tags
         record.updated_at = utcnow()
-        await self._session.flush()
+        await self._flush(call_id)
         return self._to_domain(record)
 
     async def delete(self, call_id: str) -> None:
         record = await self._require(call_id)
         await self._session.delete(record)
-        await self._session.flush()
+        await self._flush(call_id)
 
     # -- reads ------------------------------------------------------------
 
@@ -309,6 +317,9 @@ class CallRepository:
         stmt = stmt.order_by(order, CallRecord.id).limit(page_size).offset(
             (page - 1) * page_size
         )
+
+        if not include_analysis:
+            stmt = stmt.options(defer(CallRecord.analysis_json, raiseload=True))
 
         records = (await self._session.execute(stmt)).scalars().all()
         return Page(
