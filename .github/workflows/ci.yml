@@ -111,6 +111,9 @@ jobs:
           POSTGRES_DB: callsense_test
           POSTGRES_USER: callsense
           POSTGRES_PASSWORD: callsense
+          # Deliberately not UTC, so a query that leans on the server's time
+          # zone fails here instead of in someone's deployment.
+          POSTGRES_INITDB_ARGS: --set timezone=America/New_York
         options: >-
           --health-cmd "pg_isready -U callsense -d callsense_test"
           --health-interval 10s

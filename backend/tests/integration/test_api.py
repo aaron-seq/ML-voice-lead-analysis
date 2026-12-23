@@ -374,6 +374,33 @@ class TestDatabaseUnderTest:
         assert fetched.status_code == 200
         assert fetched.json()["title"] == "dialect round trip"
 
+    def test_postgres_sessions_run_in_utc(self, settings):
+        """`date(created_at)` buckets the trend by the *session's* time zone.
+
+        On a server set to New York, a call made at 01:00 UTC was counted on
+        the previous day. CI runs its server in that zone on purpose, so this
+        fails there if the application stops asking for UTC.
+        """
+        import asyncio
+
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from app.db.session import _engine_kwargs
+
+        if "postgresql" not in settings.database_url:
+            pytest.skip("SQLite stores UTC wall time and has no session time zone")
+
+        async def session_timezone() -> str:
+            url = settings.database_url
+            engine = create_async_engine(url, **_engine_kwargs(url, echo=False))
+            async with engine.connect() as connection:
+                zone = await connection.scalar(text("SHOW timezone"))
+            await engine.dispose()
+            return zone
+
+        assert asyncio.run(session_timezone()) == "UTC"
+
 
 class TestTimestampsAreTimezoneAware:
     """Issue #38: SQLite drops tzinfo, so timestamps came back naive.
@@ -427,3 +454,18 @@ class TestTimestampsAreTimezoneAware:
 
         assert created["id"] in {c["id"] for c in included.json()["items"]}
         assert created["id"] not in {c["id"] for c in excluded.json()["items"]}
+
+    @pytest.mark.parametrize(
+        ("bound", "value", "matches"),
+        [
+            ("created_after", "0001-01-01T00:00:00+05:30", 1),
+            ("created_before", "9999-12-31T23:59:59-05:00", 1),
+            ("created_before", "0001-01-01T00:00:00+05:30", 0),
+        ],
+    )
+    def test_open_ended_bounds_do_not_overflow(self, client, bound, value, matches):
+        """The usual "no limit" sentinels, whose UTC equivalent does not exist."""
+        create_call(client, title="tz sentinel")
+        response = client.get(f"{API}/calls", params={bound: value})
+        assert response.status_code == 200
+        assert response.json()["pagination"]["total_items"] == matches

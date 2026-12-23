@@ -70,7 +70,12 @@ class UTCDateTime(TypeDecorator[datetime]):
             # the only clock, and it is aware. A naive value reaching here came
             # from outside (an API query parameter without an offset).
             value = value.replace(tzinfo=UTC)
-        value = value.astimezone(UTC)
+        try:
+            value = value.astimezone(UTC)
+        except OverflowError:
+            # Year 1 or 9999 with an offset has no UTC equivalent. Only an
+            # open-ended filter bound looks like that, so hours do not matter.
+            value = value.replace(tzinfo=UTC)
         # SQLite has no offset column type; store the UTC wall time explicitly
         # rather than relying on the driver to discard the offset silently.
         return value.replace(tzinfo=None) if dialect.name == "sqlite" else value

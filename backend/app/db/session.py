@@ -36,6 +36,11 @@ def _engine_kwargs(url: str, echo: bool) -> dict:
             pool_pre_ping=True,  # survives a database restart or idle timeout
             pool_recycle=1800,
         )
+        if "+asyncpg" in url:
+            # date() truncates in the session's zone, so without this the
+            # analytics trend moves calls to another day on a server that is
+            # not configured for UTC.
+            kwargs["connect_args"] = {"server_settings": {"timezone": "UTC"}}
     return kwargs
 
 
