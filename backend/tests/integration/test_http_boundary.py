@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.core.errors import StorageError
 from app.core.metrics import registry
 from app.main import BODY_OVERHEAD_BYTES, create_app
+from tests.conftest import ADMIN_KEY
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 
@@ -107,6 +109,77 @@ class TestReadiness:
             assert "environment" not in body
 
 
+
+class TestKeyBeforeBody:
+    """A body is not read, let alone parsed, for a caller without a valid key."""
+
+    @pytest.mark.parametrize("key", [{}, {"X-API-Key": "not-a-real-key"}])
+    def test_no_route_reads_it(self, auth_client, key):
+        paths = auth_client.get("/api/v1/openapi.json").json()["paths"]
+        with_body = [
+            (method, path)
+            for path, methods in paths.items()
+            for method, operation in methods.items()
+            if "requestBody" in operation
+        ]
+        assert len(with_body) >= 4
+
+        for method, path in with_body:
+            for content_type in ("application/json", "multipart/form-data; boundary=zz"):
+                read = []
+
+                def body(read=read):
+                    for _ in range(3):
+                        read.append(1)
+                        yield b"[],"
+
+                response = auth_client.request(
+                    method, path, content=body(),
+                    headers={"Content-Type": content_type, **key},
+                )
+                assert (response.status_code, read) == (401, []), (method, path)
+
+    def test_the_answer_is_the_usual_401(self, auth_client):
+        def seen(response) -> tuple:
+            """The parts that do not differ between any two requests."""
+            headers = dict(response.headers)
+            body = response.json()
+            assert body.pop("request_id") == headers.pop("x-request-id")
+            assert "dur=" in headers.pop("server-timing")
+            return response.status_code, body, headers
+
+        registry.reset()
+        without_body = auth_client.get("/api/v1/calls", headers=ORIGIN)
+        with_body = auth_client.post(
+            "/api/v1/calls", content=b"{bad",
+            headers={**ORIGIN, "Content-Type": "application/json"},
+        )
+        assert seen(with_body) == seen(without_body)
+        assert seen(with_body)[1]["code"] == "unauthenticated"
+
+        counted = re.findall(r'total\{method="(\w+)",route="(.+?)",status="401"\} 1',
+                             registry.render())
+        assert {route for _, route in counted} == {counted[0][1]} != {"unmatched"}
+        assert sorted(method for method, _ in counted) == ["GET", "POST"]
+        registry.reset()
+
+    def test_a_browser_may_still_ask_first(self, auth_client):
+        """A preflight request cannot carry the key."""
+        response = auth_client.options("/api/v1/calls", headers={
+            **ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-api-key,content-type",
+        })
+        assert response.status_code == 200
+        assert response.headers["Access-Control-Allow-Origin"] == ORIGIN["Origin"]
+
+    def test_a_bad_body_is_still_reported_to_a_caller_with_a_key(self, auth_client):
+        response = auth_client.post("/api/v1/calls", content=b"{bad", headers={
+            "Content-Type": "application/json", "X-API-Key": ADMIN_KEY,
+        })
+        assert response.status_code == 422
+
+
 class TestBodyLimit:
     """The limit applies to the bytes received, declared or chunked."""
 
@@ -118,7 +191,7 @@ class TestBodyLimit:
             update={
                 "max_upload_bytes": 1000,
                 "auth_enabled": True,
-                "api_keys": ["cs_test_admin_key_00000000000:admin"],
+                "api_keys": [f"{ADMIN_KEY}:admin"],
             }
         )
         with TestClient(create_app(limited)) as client:
@@ -151,11 +224,13 @@ class TestBodyLimit:
             body, headers = build(size)
             chunks = (body[i : i + 65536] for i in range(0, len(body), 65536))
             return small.post(
-                path, content=chunks if chunked else body, headers=headers | ORIGIN
+                path,
+                content=chunks if chunked else body,
+                headers=headers | ORIGIN | {"X-API-Key": ADMIN_KEY},
             )
 
-        # At the limit the request is handled as usual: this one has no key.
-        assert post(self.LIMIT).status_code == 401
+        # At the limit the endpoint decides: this transcript alone is too large.
+        assert post(self.LIMIT).json()["context"] == {"max_bytes": 1000}
 
         response = post(self.LIMIT + 1)
         assert response.status_code == 413
@@ -168,7 +243,7 @@ class TestBodyLimit:
 
     def test_a_transcript_just_over_the_limit_gets_the_same_answer(self, small):
         """Over MAX_UPLOAD_BYTES, though the request as a whole is not."""
-        key = {"X-API-Key": "cs_test_admin_key_00000000000"}
+        key = {"X-API-Key": ADMIN_KEY}
         text = "Rep: Hi.\nProspect: Hi.".ljust(1001)
         for response in (
             small.post(
@@ -189,7 +264,7 @@ class TestBodyLimit:
             "/api/v1/calls/upload",
             files={"file": ("a.txt", b"Rep: Hi.\nProspect: Hi.".ljust(1000))},
             data={"title": "t" * 200},
-            headers={"X-API-Key": "cs_test_admin_key_00000000000"},
+            headers={"X-API-Key": ADMIN_KEY},
         )
         assert response.status_code == 201
 
@@ -199,13 +274,13 @@ class TestAccessLog:
         limited = settings.model_copy(
             update={
                 "auth_enabled": True,
-                "api_keys": ["cs_test_admin_key_00000000000:admin"],
+                "api_keys": [f"{ADMIN_KEY}:admin"],
                 "rate_limit_per_minute": 1,
                 "log_format": "json",
                 "log_level": "INFO",
             }
         )
-        key = {"X-API-Key": "cs_test_admin_key_00000000000"}
+        key = {"X-API-Key": ADMIN_KEY}
         with TestClient(create_app(limited)) as client:
             for expected in (200, 429):
                 assert client.get("/api/v1/calls", headers=key).status_code == expected

@@ -14,6 +14,7 @@ from app.api.deps import (
     BlobStoreDep,
     CallRepoDep,
     EngineDep,
+    KeyFirstRoute,
     RequireAdmin,
     RequireAnalyst,
     RequireViewer,
@@ -42,7 +43,7 @@ from app.services.ingestion import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/calls", tags=["Calls"])
+router = APIRouter(prefix="/calls", tags=["Calls"], route_class=KeyFirstRoute)
 
 CallId = Annotated[DbText, Path()]
 

@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import (
     AuditRepoDep,
     CallRepoDep,
+    KeyFirstRoute,
     RequireAdmin,
     RequireAnalyst,
     RequireViewer,
@@ -27,7 +28,7 @@ from app.api.schemas import DbText
 from app.db.repository import EXPORT_MAX_ROWS, CallFilter
 from app.domain.models import LeadBand, PipelineAnalytics, utcnow
 
-router = APIRouter(tags=["Analytics"])
+router = APIRouter(tags=["Analytics"], route_class=KeyFirstRoute)
 
 CSV_COLUMNS = [
     "call_id", "title", "created_at", "owner", "status",

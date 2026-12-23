@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.engine import AnalysisEngine
@@ -65,6 +66,24 @@ def _record(request: Request, principal: Principal) -> Principal:
     principal_var.set(principal.id)
     request.state.principal = principal.id
     return principal
+
+
+class KeyFirstRoute(APIRoute):
+    """Checks the API key before the request body is read.
+
+    FastAPI reads and parses the body before it runs a dependency, so a large
+    one would hold up other requests only for ``get_principal`` to refuse it.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def check_key_first(request: Request):
+            if get_app_settings(request).auth_enabled:
+                request.app.state.api_keys.resolve(request.headers.get("X-API-Key"))
+            return await handle(request)
+
+        return check_key_first
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
