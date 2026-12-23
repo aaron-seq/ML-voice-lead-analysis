@@ -69,12 +69,8 @@ a rebuild.
 
 SQLite is the default and is genuinely fine for a single team — analyses are
 small and writes are infrequent. Move to PostgreSQL when you want concurrent
-writers, backups, or more than one API process.
-
-```bash
-pip install -r requirements-postgres.txt
-export DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/callsense
-```
+writers, backups, or more than one API process: set `DATABASE_URL` as shown
+[here](CONFIGURATION.md#database).
 
 Tables are created at startup. For schema changes against a populated
 production database, introduce Alembic — see [OPERATIONS.md](OPERATIONS.md).
@@ -120,7 +116,8 @@ location /api/ {
 
 ## Platform notes
 
-**Render / Railway / Fly** — build `pip install -r backend/requirements.txt`,
+**Render / Railway / Fly** — build `pip install -r backend/requirements.txt`
+(add `requirements-postgres.txt` and `requirements-s3.txt` if you use them),
 start `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with working directory
 `backend`. Attach a persistent volume or use Postgres + S3; container
 filesystems are ephemeral.
