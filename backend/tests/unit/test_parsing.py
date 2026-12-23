@@ -25,6 +25,22 @@ class TestPlainText:
         assert transcript.segments[0].speaker == "Rep"
         assert transcript.segments[1].text == "Hi, who is this?"
 
+    @pytest.mark.parametrize(("line", "start"), [
+        ("[00:12] {}: {}", 12.0), ("[12.5] {}: {}", 12.5), ("00:12 {}: {}", 12.0),
+        ("01:00:12 {}: {}", 3612.0), ("**{}:** {}", None), ("**{}**: {}", None),
+    ])
+    def test_label_styles(self, line, start):
+        transcript = parse_transcript("\n".join([
+            line.format("Rep", "Hello at 10:30."),
+            line.format("Dana Lee", "Hi, who is this?"),
+            line.format("Rep", "Priya from Northwind."),
+        ]))
+        assert [(s.speaker, s.text, s.start_s) for s in transcript.segments] == [
+            ("Rep", "Hello at 10:30.", start),
+            ("Dana Lee", "Hi, who is this?", start),
+            ("Rep", "Priya from Northwind.", start),
+        ]
+
     def test_prose_is_not_mistaken_for_a_transcript(self):
         """A single stray colon must not turn prose into a diarised call."""
         transcript = parse_transcript(

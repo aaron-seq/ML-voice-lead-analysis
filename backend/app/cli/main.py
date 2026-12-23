@@ -199,7 +199,7 @@ async def _import_all(files: list[Path], args: argparse.Namespace) -> int:
         await dispose_engine()
 
     print(f"\nImported {succeeded} call(s), {failed} failed.")
-    return 1 if failed and not succeeded else 0
+    return 1 if failed else 0
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -223,8 +223,13 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     if not path.is_file():
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
-    print(evaluate(path, _configured_engine()).render())
-    return 0
+    try:
+        report = evaluate(path, _configured_engine())
+    except CallSenseError as exc:
+        print(f"error: {exc.message}", file=sys.stderr)
+        return 1
+    print(report.render())
+    return 1 if report.errors and not report.n else 0
 
 
 def cmd_train(args: argparse.Namespace) -> int:

@@ -151,6 +151,18 @@ class TestImportCommand:
         assert "hot" in out
         get_settings.cache_clear()
 
+    def test_one_failed_file_exits_non_zero(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "good.txt").write_text(QUALIFIED_CALL, encoding="utf-8")
+        (tmp_path / "bad.txt").write_text("[inaudible]", encoding="utf-8")
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'cli.db'}")
+        monkeypatch.setenv("STORAGE_LOCAL_PATH", str(tmp_path / "blobs"))
+        from app.core.config import get_settings
+
+        get_settings.cache_clear()
+        assert main(["import", str(tmp_path)]) == 1
+        assert "Imported 1 call(s), 1 failed." in capsys.readouterr().out
+        get_settings.cache_clear()
+
     def test_missing_directory_exits_non_zero(self, tmp_path, capsys):
         assert main(["import", str(tmp_path / "nope")]) == 2
 
@@ -289,6 +301,19 @@ class TestEvaluationHarness:
     def test_cli_evaluate_command(self, labelled_csv, capsys):
         assert main(["evaluate", str(labelled_csv)]) == 0
         assert "Lead-score evaluation" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(("rows", "message"), [
+        ("call.txt,maybe\n", "expected 1/0"),
+        ("nowhere.txt,1\n", "row 2 (nowhere.txt)"),
+    ])
+    def test_cli_evaluate_reports_a_bad_file_and_exits_non_zero(
+        self, tmp_path, capsys, rows, message
+    ):
+        path = tmp_path / "labels.csv"
+        path.write_text("transcript_path,converted\n" + rows, encoding="utf-8")
+        assert main(["evaluate", str(path)]) == 1
+        captured = capsys.readouterr()
+        assert message in captured.out + captured.err
 
     def test_cli_evaluate_missing_file(self, tmp_path):
         assert main(["evaluate", str(tmp_path / "nope.csv")]) == 2

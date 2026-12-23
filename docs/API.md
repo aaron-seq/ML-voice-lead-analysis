@@ -122,8 +122,8 @@ The format is detected from the content, not the file name.
 - UTF-8, UTF-16 with a byte-order mark, and Windows-1252 are recognised.
 - `role` may be `rep`, `agent`, `assistant`, `sales` or `seller` on one side and
   `prospect`, `customer`, `client`, `user`, `buyer` or `lead` on the other.
-  Anything else is `unknown`. It identifies turns that have no `speaker`; the
-  role of a named speaker is inferred from what they say.
+  A declared role is used as it is. For anything else, or no `role` at all, the
+  speaker's side is inferred.
 - A timing that is negative, not finite, or ends before it starts is treated as
   missing.
 - Binary files, malformed JSON and unrecognised JSON shapes return

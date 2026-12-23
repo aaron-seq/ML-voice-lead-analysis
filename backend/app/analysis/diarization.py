@@ -105,12 +105,16 @@ class _SpeakerStats:
 def infer_roles(transcript: Transcript) -> Transcript:
     """Return a transcript with ``role`` populated on every segment.
 
+    A role the source declared is kept, and settles that speaker's other turns.
     The input is not mutated; segments are rebuilt with roles attached.
     """
     stats: dict[str, _SpeakerStats] = defaultdict(_SpeakerStats)
+    declared: dict[str, SpeakerRole] = {}
 
     for seg in transcript.segments:
         key = seg.speaker.lower()
+        if seg.role is not SpeakerRole.UNKNOWN:
+            declared.setdefault(key, seg.role)
         entry = stats[key]
         entry.words += seg.word_count
         entry.segments += 1
@@ -121,19 +125,21 @@ def infer_roles(transcript: Transcript) -> Transcript:
         entry.rep_markers += len(_REP_MATCHER.find(tokens))
         entry.prospect_markers += len(_PROSPECT_MATCHER.find(tokens))
 
-    roles = _assign(stats)
+    roles = _assign(stats, declared)
     return transcript.model_copy(
         update={
             "segments": [
-                seg.model_copy(update={"role": roles.get(seg.speaker.lower(),
-                                                         SpeakerRole.UNKNOWN)})
+                seg if seg.role is not SpeakerRole.UNKNOWN
+                else seg.model_copy(update={"role": roles[seg.speaker.lower()]})
                 for seg in transcript.segments
             ]
         }
     )
 
 
-def _assign(stats: dict[str, _SpeakerStats]) -> dict[str, SpeakerRole]:
+def _assign(
+    stats: dict[str, _SpeakerStats], declared: dict[str, SpeakerRole]
+) -> dict[str, SpeakerRole]:
     total_words = sum(s.words for s in stats.values())
 
     def negligible(speakers: list[str]) -> bool:
@@ -144,7 +150,7 @@ def _assign(stats: dict[str, _SpeakerStats]) -> dict[str, SpeakerRole]:
     explicit = {
         speaker: role
         for speaker in stats
-        if (role := _role_from_label(speaker)) is not None
+        if (role := declared.get(speaker) or _role_from_label(speaker)) is not None
     }
     resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN) | explicit
     unnamed = sorted(

@@ -93,11 +93,14 @@ _STATEMENT_END_RE = re.compile(
 )
 
 # Subjects of a new clause. After "no" they show it was an answer, even without
-# punctuation: "no we have budget". "it" is left out because of "no IT budget".
+# punctuation: "no we have budget". "it" needs a verb too, because of "no IT budget".
 _SUBJECTS: frozenset[str] = frozenset({
     "i", "im", "ive", "ill", "id", "we", "were", "weve", "well", "you", "youre",
     "they", "theyre", "he", "she", "its", "that", "thats", "this", "there",
     "theres", "the", "my", "our",
+})
+_IT_VERBS: frozenset[str] = frozenset({
+    "is", "isnt", "was", "wasnt", "does", "doesnt", "costs", "sounds", "looks",
 })
 _NO_IDIOMS: frozenset[str] = frozenset({"problem", "problems", "worries", "doubt"})
 
@@ -145,6 +148,8 @@ def _is_answer(words: list[re.Match[str]], tokens: list[str], i: int) -> bool:
     if tokens[i] != "no":
         return False
     if tokens[i + 1] in _SUBJECTS or tokens[i + 1] in _NO_IDIOMS:
+        return True
+    if tokens[i + 1] == "it" and not _IT_VERBS.isdisjoint(tokens[i + 2:i + 3]):
         return True
 
     def separated(left: int) -> bool:

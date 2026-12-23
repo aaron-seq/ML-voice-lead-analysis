@@ -29,11 +29,12 @@ from app.domain.models import SpeakerRole, Transcript, TranscriptSegment
 
 # A speaker name starts with a letter of any script ("Élodie", "Прия") and holds
 # no sentence punctuation. Its length is bounded, which bounds backtracking.
-_NAME = r"(?P<speaker>[^\W\d_][^:<>\[\]{}\"\u201c\u201d?!,;\t]{0,40}?)"
+_NAME = r"(?P<speaker>[^\W\d_][^:<>\[\]{}\"\u201c\u201d?!,;*\t]{0,40}?)"
 _SPEAKER_LINE_RE = re.compile(
-    r"^\s*(?:\[(?P<ts>[\d:.,]+)\]\s*)?"
+    # "[00:12] Rep: hi", "00:12 Rep: hi" and, in Markdown, "**Rep:** hi".
+    r"^\s*(?:\[?(?P<ts>(?<=\[)[\d:.,]+|\d{1,3}(?::\d{2}){1,2})(?:\]\s*|\s+))?(?:\*\*)?"
     # The colon in "10:30" or "https://" does not end a name.
-    + _NAME + r"\s*(?!(?<=\d):\d|://)[:>]\s*"
+    + _NAME + r"\s*(?:\*\*)?(?!(?<=\d):\d|://)[:>](?:\*\*)?\s*"
     r"(?P<text>.*)$"
 )
 # "Dana Lee  0:12" or "Dana Lee (00:12):", with the speech on the lines below.

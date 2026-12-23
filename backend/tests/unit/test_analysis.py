@@ -152,6 +152,29 @@ class TestRoleInference:
         assert all(s.role is SpeakerRole.UNKNOWN for s in transcript.segments)
 
 
+    @pytest.mark.parametrize(("ann", "bob"), [
+        ("customer", "agent"), ("agent", "customer"),
+        ("customer", None), (None, "agent"),  # one declared side implies the other
+    ])
+    def test_a_declared_role_beats_what_the_words_suggest(self, ann, bob):
+        """Ann asks the questions, which reads as the rep unless the file says."""
+        turns = [
+            ("Ann", ann, "What does it cost, and how does it work?"),
+            ("Bob", bob, "It is ten a month."),
+            ("Ann", None, "What about support?"),
+        ]
+        transcript = infer_roles(parse_transcript(json.dumps([
+            {"speaker": speaker, "role": role, "text": text}
+            for speaker, role, text in turns
+        ])))
+        sides = (
+            [SpeakerRole.REP, SpeakerRole.PROSPECT] if ann == "agent"
+            else [SpeakerRole.PROSPECT, SpeakerRole.REP]
+        )
+        assert [s.role for s in transcript.segments] == [*sides, sides[0]]
+        assert infer_roles(transcript) == transcript
+
+
 def _labelled(*labels: str) -> Transcript:
     """One equal-length line per speaker label."""
     return parse_transcript(json.dumps({
@@ -355,6 +378,7 @@ class TestObjections:
         [
             ("No, it's too expensive.", ObjectionCategory.PRICE),
             ("no it's too expensive", ObjectionCategory.PRICE),
+            ("no it is too expensive", ObjectionCategory.PRICE),
             ("I don't know, it's too expensive.", ObjectionCategory.PRICE),
             ("not really it's too expensive", ObjectionCategory.PRICE),
             ("Not for us, too expensive.", ObjectionCategory.PRICE),
