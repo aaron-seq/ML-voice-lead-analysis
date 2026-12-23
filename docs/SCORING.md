@@ -116,19 +116,24 @@ The rule is narrow on purpose and misses real cases: vendors known only by name
 
 ### A rejection the prospect reverses is not a rejection
 
-The rule is that **the prospect's final word wins**. A rejection is
-superseded when, *later* in the call, the prospect agrees a concrete meeting.
-All three conditions matter, and each one blocks a way a real rejection could
-otherwise slip through:
+The rule is that **the prospect's final word wins**, read strictly. Contacting
+someone who refused costs more than a missed meeting, so a rejection is
+superseded only when all of these hold:
 
 | Condition | Why it is required |
 |---|---|
-| The booking comes **after** the last rejection | Booking and then rejecting is a cancelled deal and still disqualifies. Ordering is by segment, then by position within it. |
-| The **prospect** agreed it | A rep cannot book a meeting on the prospect's behalf. Undiarised calls, where nobody can tell who spoke, keep the old precedence. |
-| It is a **concrete** booking (lexicon weight ≥ 0.85) | `meeting_booked` also contains polite agreement such as "that works" and "works for me", which a prospect says just as easily when agreeing to be taken off a list. The phrases at or above the threshold name a day, a slot or a calendar. |
+| The agreement comes **after** the rejection | Booking and then rejecting is a cancelled deal. Ordering is by segment, then by position within it. |
+| It is by the **same prospect** | A colleague saying "Tuesday works for me though" does not speak for them. A speaker whose role is unknown cannot be shown to have changed their mind, so undiarised calls keep the rejection. |
+| It **names a day**: "Tuesday works" | Not "that works", "schedule a demo" (with whom?), "put it in the calendar" or "send me something". "Does Tuesday work?" is a question, not an agreement. |
+| It **is** an agreement | The phrase must open its clause. "I don't think Tuesday works", "I'll see if Tuesday works" and "I told Gong Tuesday works" do not. |
+| Nobody **opted out** | "Take me off your list", "stop calling", "don't call" and the like are final whatever follows, including when the rep confirms them. "Tuesday works" may be the removal date. |
 
-`next_step` signals deliberately do not count: they include "send me something",
-the classic brush-off.
+Known limits, all of which leave the call disqualified: "Tuesday at ten works",
+"next week works", "let's do Tuesday" and "Monday or Tuesday works" are not
+recognised, and of the question forms only Tuesday and Thursday exist in the
+lexicon at all (as ordinary booking phrases). In the other direction, agreeing a
+day and then withdrawing it ("actually, Tuesday doesn't work") is only noticed
+if the prospect rejects the offering again.
 
 An override is never silent. `outcome.superseded_rejection` carries the
 rejection that was overridden, and the analysis adds a warning quoting it so a

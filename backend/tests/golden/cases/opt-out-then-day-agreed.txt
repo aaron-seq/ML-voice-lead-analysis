@@ -1,0 +1,5 @@
+Rep: Hi Lee, how do you handle pipelines today?
+Prospect: We're struggling with it, and we have budget approved this quarter.
+Prospect: But we're not interested. Please take me off your list and don't send me a calendar invite.
+Rep: Understood. I can have that done by Tuesday.
+Prospect: Tuesday works.

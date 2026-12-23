@@ -37,6 +37,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # 1.3.0: which rejections count, and which can be taken back (issue #40).
 # - A rejection exchanged with another vendor ("the other vendor said we're not
 #   a fit") no longer disqualifies the call.
+# - The 1.2.0 override is much narrower: only the same prospect agreeing a named
+#   day takes a rejection back, and nothing takes back an opt-out.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
@@ -345,9 +347,9 @@ class CallOutcome(DomainModel):
     evidence: list[Evidence] = Field(default_factory=list)
     superseded_rejection: Evidence | None = Field(
         None,
-        description="A rejection the prospect voiced and then reversed by "
-        "agreeing a concrete meeting later in the call. Set only when that "
-        "override decided the outcome, so a reviewer can check the call.",
+        description="A rejection the prospect reversed by agreeing a named day "
+        "later in the call. Set only when that override decided the outcome, so "
+        "a reviewer can check the call.",
     )
 
 

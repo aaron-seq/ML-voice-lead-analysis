@@ -14,7 +14,11 @@ from typing import NamedTuple
 
 from app.analysis.lexicons import (
     LISTENER_TOKENS,
+    NEGATORS,
+    OPT_OUT_PHRASES,
     OUTCOME_PHRASES,
+    SLOT_AGREEMENT_PHRASES,
+    SLOT_LEAD_INS,
     STOPWORDS,
     VENDOR_NOUNS,
 )
@@ -42,6 +46,7 @@ from app.domain.models import (
     SpeakerRole,
     TalkMetrics,
     Transcript,
+    TranscriptSegment,
 )
 
 _OUTCOME_MATCHER = PhraseMatcher([
@@ -49,6 +54,8 @@ _OUTCOME_MATCHER = PhraseMatcher([
     for label, entries in OUTCOME_PHRASES.items()
     for phrase, weight in entries
 ])
+
+_OPT_OUT_MATCHER = PhraseMatcher([(phrase, 1.0, None) for phrase in OPT_OUT_PHRASES])
 
 # Rejections are decisive regardless of anything else agreed on the call, so
 # they outrank the positive outcomes when both fire.
@@ -98,22 +105,6 @@ _SCHEDULE_OBJECTS: frozenset[str] = frozenset({
 _OBJECT_LOOKAHEAD = 3
 
 
-# A rejection followed later in the call by the prospect agreeing a concrete
-# meeting is a rejection they reversed -- or one that was never about us. Issue
-# #40: "The other vendor said we're not a fit for them, which is why I'm talking
-# to you" disqualified a call scoring 72.4, above the hot threshold, in which
-# the prospect went on to book a demo.
-#
-# So the prospect's final word wins, but only a *concrete* commitment counts as
-# one. The meeting_booked lexicon also holds polite agreement ("that works",
-# "works for me", "let's do that") which a prospect says just as readily while
-# agreeing to be taken off a list. Lexicon weights are documented as how
-# diagnostic a phrase is, so this threshold reads them literally: the phrases
-# at or above it name a day, a slot or a calendar ("tuesday works", "does
-# thursday work", "put it in the calendar"); everything below is agreement.
-_SUPERSEDING_BOOKING_WEIGHT = 0.85
-
-
 def _rejection_targets_a_schedule(tokens: list[str], end: int) -> bool:
     """Whether a rejection phrase is aimed at a date rather than the offering."""
     return any(
@@ -137,10 +128,12 @@ class _Clause(NamedTuple):
     before: list[str]
     after: list[str]
     following: list[str]
+    is_question: bool
 
 
 def _clause_of(text: str, match: PhraseMatch) -> _Clause:
-    clauses = [tokenize(clause) for clause in _CLAUSE_BREAK.split(text)]
+    parts = _CLAUSE_BREAK.split(text)
+    clauses = [tokenize(part) for part in parts]
     start = 0
     for i, tokens in enumerate(clauses):
         if match.start < start + len(tokens):
@@ -148,6 +141,7 @@ def _clause_of(text: str, match: PhraseMatch) -> _Clause:
                 before=tokens[:match.start - start],
                 after=tokens[match.end - start:],
                 following=next(filter(None, clauses[i + 1:]), []),
+                is_question=parts[i].endswith("?"),
             )
         start += len(tokens)
     raise ValueError(f"{match.phrase!r} was not matched in this text")
@@ -216,6 +210,66 @@ def _is_between_prospect_and_vendor(text: str, match: PhraseMatch) -> bool:
     return bool(_TOLD_VENDOR.search(before) and _VENDORS_OWN.match(after))
 
 
+# Where something was said: (segment index, token offset), so that two phrases
+# within one utterance are still ordered correctly.
+Position = tuple[int, int]
+
+
+def slot_agreements(transcript: Transcript) -> dict[str, Position]:
+    """Where each prospect last agreed to a named day, keyed by speaker.
+
+    A prospect who says no and then agrees a day has changed their mind, so
+    this is what can take a rejection back. The cost of getting it wrong is
+    contacting someone who refused, hence the narrow reading: anything unclear
+    is not an agreement, and the rejection stands.
+    """
+    if any(
+        # tokenize() does not fold a curly apostrophe, and "don't call" is not
+        # one to miss because of how the transcript was exported.
+        _OPT_OUT_MATCHER.find(tokenize(seg.text.replace("\u2019", "'")))
+        for seg in transcript.segments
+    ):
+        # An opt-out is final. "Tuesday works" may even be the removal date.
+        return {}
+    return {
+        seg.speaker.lower(): (seg.index, match.start)
+        for seg in transcript.segments
+        if seg.role is SpeakerRole.PROSPECT
+        for match in _OUTCOME_MATCHER.find(tokenize(seg.text))
+        if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(seg.text, match)
+    }
+
+
+def _is_agreement(text: str, match: PhraseMatch) -> bool:
+    """Whether "Tuesday works" is the statement itself.
+
+    It has to open its clause, which rules out "I don't think Tuesday works",
+    "I'll see if Tuesday works" and "I told Gong Tuesday works" without a list
+    of every way to say something other than yes.
+    """
+    clause = _clause_of(text, match)
+    if clause.is_question or not SLOT_LEAD_INS.issuperset(clause.before):
+        return False
+    if (NEGATORS | {"if", "unless"}) & set(clause.after):
+        return False
+    # "Tuesday works for Gong" is somebody else's meeting.
+    return clause.after[:1] != ["for"] or clause.after[1:2] in (
+        ["me"], ["us"], ["my"], ["our"]
+    )
+
+
+def _is_taken_back(
+    seg: TranscriptSegment, position: Position, agreements: dict[str, Position]
+) -> bool:
+    """Whether a rejection was reversed later in the call by whoever holds it."""
+    agreed: Position | None = None
+    if seg.role is SpeakerRole.PROSPECT:
+        agreed = agreements.get(seg.speaker.lower())
+    elif seg.role is SpeakerRole.REP:
+        agreed = max(agreements.values(), default=None)
+    return agreed is not None and agreed > position
+
+
 def classify_outcome(transcript: Transcript) -> CallOutcome:
     """Determine what the call actually resulted in."""
     segments = transcript.segments
@@ -226,10 +280,9 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     scores: dict[str, float] = defaultdict(float)
     evidence: dict[str, list[Evidence]] = defaultdict(list)
 
-    # Positions as (segment index, token offset), so two matches within one
-    # utterance are still ordered correctly.
-    last_rejection: tuple[tuple[int, int], Evidence] | None = None
-    last_prospect_booking: tuple[int, int] | None = None
+    agreements = slot_agreements(transcript)
+    taken_back: list[Evidence] = []
+    rejection_stands = False
 
     for seg in segments:
         tokens = tokenize(seg.text)
@@ -264,20 +317,11 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             )
             evidence[label].append(found)
 
-            # max() rather than last-assigned, so correctness does not depend
-            # on the matcher returning matches in token order.
-            position = (seg.index, match.start)
             if CallOutcomeLabel(label) in REJECTION_OUTCOMES:
-                if last_rejection is None or position > last_rejection[0]:
-                    last_rejection = (position, found)
-            elif (
-                label == CallOutcomeLabel.MEETING_BOOKED.value
-                and seg.role is SpeakerRole.PROSPECT
-                # The raw lexicon weight, before the closing boost: the
-                # question is how concrete the phrase is, not where it fell.
-                and match.weight >= _SUPERSEDING_BOOKING_WEIGHT
-            ):
-                last_prospect_booking = max(position, last_prospect_booking or position)
+                if _is_taken_back(seg, (seg.index, match.start), agreements):
+                    taken_back.append(found)
+                else:
+                    rejection_stands = True
 
     if not scores:
         return CallOutcome(label=CallOutcomeLabel.NO_CLEAR_OUTCOME, confidence=0.35)
@@ -287,22 +331,14 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
 
     best = max(scores, key=rank)
     superseded: Evidence | None = None
-    if (
-        CallOutcomeLabel(best) in REJECTION_OUTCOMES
-        and last_rejection is not None
-        and last_prospect_booking is not None
-        and last_prospect_booking > last_rejection[0]
-    ):
-        # Drop every rejection, not just the winning one: a NOT_A_FIT
-        # superseded by a booking must not hand the call to a NOT_INTERESTED
-        # voiced even earlier.
-        survivors = [
-            label for label in scores
-            if CallOutcomeLabel(label) not in REJECTION_OUTCOMES
-        ]
-        if survivors:
-            best = max(survivors, key=rank)
-            superseded = last_rejection[1]
+    if taken_back and not rejection_stands:
+        # Every rejection was reversed, so none may decide the call. What is
+        # left always includes the booking that reversed them.
+        best = max(
+            (key for key in scores if CallOutcomeLabel(key) not in REJECTION_OUTCOMES),
+            key=rank,
+        )
+        superseded = taken_back[-1]
 
     total = sum(scores.values())
     # Confidence blends share-of-evidence with absolute strength, so a single

@@ -502,6 +502,12 @@ class TestLexiconHygiene:
             for phrase, weight in entries:
                 assert 0.0 < weight <= 1.0, phrase
 
+    def test_slot_agreements_are_meeting_phrases(self):
+        """They are found through the outcome lexicon, so an entry missing from
+        it would silently never match."""
+        booked = {phrase for phrase, _ in lexicons.OUTCOME_PHRASES["meeting_booked"]}
+        assert booked >= lexicons.SLOT_AGREEMENT_PHRASES
+
     def test_every_objection_category_has_a_playbook(self):
         assert set(lexicons.OBJECTION_PHRASES) <= set(lexicons.OBJECTION_PLAYBOOK)
 
@@ -686,3 +692,103 @@ class TestSupersededRejection:
             "Tuesday works, send the invite.\n"
         ))
         assert analysis.outcome.superseded_rejection is None
+
+    OPENING = (
+        "Rep: Hi, how do you handle pipelines today?\n"
+        "Prospect: We're struggling with it. We have budget approved, I'm the "
+        "decision maker and need this by March.\n"
+    )
+
+    @pytest.mark.parametrize("closing", [
+        "Prospect: Tuesday works.",
+        "Prospect: Okay, fine. Next Tuesday works for me.",
+        "Prospect: No problem, Thursday works.",
+        "Prospect: Not Monday, but Friday works.",
+        "Prospect: I think Wednesday works, what time?",
+    ])
+    def test_naming_a_day_supersedes_the_same_prospects_rejection(self, engine, closing):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Could I show you one thing?\n" + closing + "\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.outcome.superseded_rejection is not None
+
+    @pytest.mark.parametrize("closing", [
+        # Refused, doubted, conditional or asked, but not agreed.
+        "Prospect: I don't think Tuesday works, no.",
+        "Prospect: Neither Thursday nor Friday works.",
+        "Prospect: I'm really not at all sure that next Tuesday works.",
+        "Prospect: I doubt Tuesday works.",
+        "Prospect: I'll have to see if Tuesday works.",
+        "Prospect: Tuesday works? I don't think so.",
+        "Prospect: Tuesday works for nobody here.",
+        "Prospect: Does Tuesday work?",
+        "Prospect: Do not put it in the calendar.",
+        "Prospect: Please don't send me another calendar invite.",
+        # Agreed, but with someone else.
+        "Prospect: We're about to schedule a demo with Gong.",
+        "Prospect: I told Gong Tuesday works.",
+        "Prospect: Tuesday works for a demo with Gong.",
+        "Prospect: They'll see you on the other side.",
+    ])
+    def test_anything_short_of_agreeing_a_day_keeps_the_rejection(self, engine, closing):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Would Tuesday help?\n" + closing + "\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    @pytest.mark.parametrize("opt_out", [
+        "Actually we're not interested, please take me off your list and don't "
+        "send me a calendar invite.",
+        "Please remove me from your list.",
+        "Stop calling.",
+        "Don't call again.",
+        "We're not interested. Take us off your list.",
+        "Not interested. Please do not contact us.",
+        "Not interested. Please don\u2019t call again.",
+    ])
+    def test_an_opt_out_is_never_superseded(self, engine, opt_out):
+        """Contacting someone who opted out costs far more than a missed
+        meeting, and "Tuesday works" may be the date of the removal."""
+        analysis = analyse(engine, (
+            self.OPENING + f"Prospect: {opt_out}\n"
+            "Rep: I can have that done by Tuesday.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    def test_a_rep_confirming_the_opt_out_also_blocks_it(self, engine):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Understood, I'll take you off our list by Tuesday.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("rejection", [
+        "We're not interested. Take me off your list.",
+        "We're not interested.",
+    ])
+    def test_one_prospect_cannot_reverse_anothers_rejection(self, engine, rejection):
+        analysis = analyse(engine, (
+            "Rep: Thanks both for joining.\n"
+            f"Prospect A: Honestly, {rejection}\n"
+            "Prospect B: Tuesday works for me though.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    def test_a_rejection_by_an_unidentified_speaker_stands(self, engine):
+        """Nobody knows whose rejection it was, so nobody can be said to have
+        taken it back, and the warning must not call them the prospect."""
+        analysis = analyse(engine, (
+            "Rep: Thanks both for joining.\n"
+            "Morgan: We're not interested.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert not any("The prospect said" in w for w in analysis.metadata.warnings)
