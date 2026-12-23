@@ -243,7 +243,6 @@ export interface CallSummaryRow {
 }
 
 export interface CallDetail extends CallSummaryRow {
-  source_uri: string | null;
   analysis: CallAnalysis | null;
   transcript: Transcript | null;
 }

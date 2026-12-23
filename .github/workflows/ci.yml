@@ -240,7 +240,7 @@ jobs:
             sleep 2
           done
 
-      # WCAG 2.1 A/AA via axe-core, across every view, most in both colour schemes.
+      # WCAG 2.1 A/AA via axe-core: every view, both colour schemes, desktop and phone.
       # Fails the build on any violation.
       - name: axe-core audit
         run: cd frontend && node scripts/a11y-audit.mjs

@@ -3,7 +3,7 @@
 The API and the command line read their settings from the environment, or from a
 `.env` file in the working directory or its parent: the repository root when you run
 from `backend/`. The parent's file wins where both set a value. The dashboard has
-[its own two](#frontend).
+[its own](#frontend).
 Defaults are chosen so a fresh clone runs with **no configuration at all**.
 
 Settings are validated at startup. A misconfigured production deployment fails
@@ -31,7 +31,8 @@ Setting `ENVIRONMENT=production` also disables `/docs`, `/redoc` and
 | `DB_ECHO` | `false` |
 
 PostgreSQL: `postgresql+asyncpg://user:pass@host:5432/callsense`
-(`pip install -r requirements-postgres.txt`).
+(`pip install -r requirements-postgres.txt`). Special characters in the password must
+be percent-encoded: `@` as `%40`, `/` as `%2F`.
 
 `<repo>/data` applies to a checkout and to `pip install -e`. A regular
 `pip install ./backend` uses `./data` in the working directory.
@@ -89,13 +90,14 @@ and uses the lexicon analyzer.
 ## Frontend
 
 Set these in `frontend/.env.local` or in the environment of the build. The root
-`.env` reaches the dashboard only through Docker Compose. They are compiled into the
-client bundle and are visible to anyone using the dashboard.
+`.env` reaches the dashboard only through Docker Compose. They are fixed when
+the dashboard is built, and anyone using it can read the first two.
 
-| Variable | Default |
-|---|---|
-| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` |
-| `NEXT_PUBLIC_API_KEY` | — |
+| Variable | Default | Notes |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | |
+| `NEXT_PUBLIC_API_KEY` | — | |
+| `API_PROXY_URL` | — | Makes the dashboard's server pass `/api` on to this address, for browsers that cannot reach the API. Needs an empty `NEXT_PUBLIC_API_URL`. The dev container uses it |
 
 Never put an admin key here. Use a `viewer`/`analyst` key, or put the dashboard
 behind your own SSO proxy.

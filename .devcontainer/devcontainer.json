@@ -4,6 +4,10 @@
   "features": {
     "ghcr.io/devcontainers/features/node:1": { "version": "22" }
   },
+  "containerEnv": {
+    "NEXT_PUBLIC_API_URL": "",
+    "API_PROXY_URL": "http://localhost:8000"
+  },
   "postCreateCommand": "make setup",
   "forwardPorts": [8000, 3000],
   "portsAttributes": {
