@@ -24,6 +24,28 @@ export function PipelineOverview() {
   const [data, setData] = useState<PipelineAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<ApiError | null>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  async function handleExport() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const result = await api.exportCsv();
+      const url = URL.createObjectURL(result.csv);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'callsense-calls.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+      setTruncated(result.truncated);
+    } catch (err) {
+      setExportError(err as ApiError);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     api
@@ -186,10 +208,22 @@ export function PipelineOverview() {
         )}
       </div>
 
+      {exportError && <ErrorNotice error={exportError} />}
+      {truncated && (
+        <p className="muted small" role="status">
+          Only the newest calls fit in the export. Use the API&rsquo;s filters to
+          get the rest.
+        </p>
+      )}
       <p className="muted small">
-        <a href={api.exportCsvUrl()} download>
-          Export all calls as CSV
-        </a>
+        <button
+          type="button"
+          className="link-button"
+          onClick={handleExport}
+          disabled={exporting}
+        >
+          {exporting ? 'Exporting…' : 'Export all calls as CSV'}
+        </button>
       </p>
     </div>
   );

@@ -69,6 +69,7 @@ export default function HomePage() {
                 <CallDetailView
                   key={selectedId}
                   callId={selectedId}
+                  onChanged={() => setRefreshToken((n) => n + 1)}
                   onDeleted={() => {
                     setSelectedId(null);
                     setRefreshToken((n) => n + 1);

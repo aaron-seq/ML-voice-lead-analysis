@@ -401,8 +401,9 @@ button.primary {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  /* Darker than --accent, on which white text is 4.4:1 in light mode. */
+  background: #1c5cab;
+  border-color: #1c5cab;
   color: #fff;
   font-weight: 600;
 }

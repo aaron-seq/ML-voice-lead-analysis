@@ -58,9 +58,12 @@ function buildEvidenceMap(call: CallDetailType): Record<string, Evidence[]> {
 
 export function CallDetailView({
   callId,
+  onChanged,
   onDeleted,
 }: {
   callId: string;
+  /** Called after a re-analysis, whose new band the call list must show. */
+  onChanged?: () => void;
   onDeleted?: () => void;
 }) {
   const [call, setCall] = useState<CallDetailType | null>(null);
@@ -98,6 +101,7 @@ export function CallDetailView({
       await api.reanalyse(callId);
       setCall(await api.getCall(callId, true));
       setError(null);
+      onChanged?.();
     } catch (err) {
       setError(err as ApiError);
     } finally {
@@ -129,15 +133,26 @@ export function CallDetailView({
     return (
       <div className="detail">
         <h1>{call.title}</h1>
+        {error && <ErrorNotice error={error} />}
         <div className="notice notice-critical" role="alert">
           <strong>Analysis failed.</strong> {call.error ?? 'Unknown error.'}
           <p>
             The original transcript is still stored. Fix the source and
             re-analyse, or delete the call.
           </p>
-          <button type="button" onClick={handleReanalyse} disabled={busy}>
-            Retry analysis
-          </button>
+          <div className="detail-actions">
+            <button type="button" onClick={handleReanalyse} disabled={busy}>
+              {busy ? 'Working…' : 'Retry analysis'}
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={handleDelete}
+              disabled={busy}
+            >
+              Delete
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -342,7 +357,8 @@ export function CallDetailView({
             </h2>
           </header>
           {showTranscript && (
-            <ol className="transcript">
+            /* Focusable because it scrolls, or a keyboard cannot reach the end. */
+            <ol className="transcript" tabIndex={0} aria-label="Full transcript">
               {call.transcript.segments.map((segment) => (
                 <li key={segment.index} className={`turn role-${segment.role}`}>
                   <span className="turn-speaker">{segment.speaker}</span>

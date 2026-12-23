@@ -36,8 +36,20 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
   }
 
   const handleFiles = (files: FileList | null) => {
-    const file = files?.[0];
-    if (file) void submit(() => api.uploadCall(file, title || undefined));
+    // A drop is not stopped by the disabled button, so check here too.
+    if (busy || !files?.length) return;
+    if (files.length > 1) {
+      setError(
+        new ApiError(
+          'Add one transcript at a time. To load a whole folder, use ' +
+            '`python -m app.cli.main import <folder>`.',
+          400,
+        ),
+      );
+      return;
+    }
+    const file = files[0];
+    void submit(() => api.uploadCall(file, title || undefined));
   };
 
   return (
@@ -50,11 +62,10 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
         </p>
       </header>
 
-      <div className="mode-switch" role="tablist" aria-label="Upload method">
+      <div className="mode-switch" role="group" aria-label="Upload method">
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'file'}
+          aria-pressed={mode === 'file'}
           className={classNames('chip', mode === 'file' && 'chip-active')}
           onClick={() => setMode('file')}
         >
@@ -62,8 +73,7 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'paste'}
+          aria-pressed={mode === 'paste'}
           className={classNames('chip', mode === 'paste' && 'chip-active')}
           onClick={() => setMode('paste')}
         >
@@ -109,7 +119,11 @@ export function UploadPanel({ onUploaded }: { onUploaded: (id: string) => void }
             type="file"
             accept={ACCEPTED}
             hidden
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              // Otherwise choosing the same file again after fixing it does nothing.
+              e.target.value = '';
+            }}
           />
           <p className="muted small">Accepts {ACCEPTED}</p>
         </div>

@@ -7,13 +7,11 @@
  */
 
 import type {
-  CallAnalysis,
   CallDetail,
   CallFilters,
   CallSummaryRow,
   Paginated,
   PipelineAnalytics,
-  Transcript,
 } from './types';
 
 const BASE_URL = (
@@ -48,7 +46,8 @@ interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/** Send a request and return the raw response, or throw an `ApiError`. */
+async function send(path: string, options: RequestOptions = {}): Promise<Response> {
   const { timeoutMs = 30_000, headers, ...rest } = options;
 
   // Without a timeout a hung backend leaves the UI spinning forever.
@@ -78,11 +77,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   clearTimeout(timer);
 
-  if (response.status === 204) return undefined as T;
-
-  const requestId = response.headers.get('X-Request-ID');
-
   if (!response.ok) {
+    const requestId = response.headers.get('X-Request-ID');
     let code = `http_${response.status}`;
     let message = response.statusText || 'Request failed';
     let context: Record<string, unknown> = {};
@@ -97,6 +93,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(message, response.status, code, context, requestId);
   }
 
+  return response;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await send(path, options);
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
@@ -158,18 +160,6 @@ export const api = {
     });
   },
 
-  analyseOnly(transcript: string): Promise<{
-    analysis: CallAnalysis;
-    transcript: Transcript;
-  }> {
-    return request(`${API_PREFIX}/calls/analyse`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ transcript }),
-      timeoutMs: 60_000,
-    });
-  },
-
   reanalyse(id: string): Promise<CallDetail> {
     return request(`${API_PREFIX}/calls/${encodeURIComponent(id)}/reanalyse`, {
       method: 'POST',
@@ -187,10 +177,17 @@ export const api = {
     return request(`${API_PREFIX}/analytics/pipeline?days=${days}`);
   },
 
-  exportCsvUrl(filters: CallFilters = {}): string {
-    const params = new URLSearchParams();
-    filters.band?.forEach((b) => params.append('band', b));
-    if (filters.owner) params.set('owner', filters.owner);
-    return `${BASE_URL}${API_PREFIX}/export/calls.csv?${params.toString()}`;
+  /**
+   * Fetched rather than linked: a plain `<a href>` cannot send the API key, so
+   * the export returned 401 on every deployment with authentication on.
+   */
+  async exportCsv(): Promise<{ csv: Blob; truncated: boolean }> {
+    const response = await send(`${API_PREFIX}/export/calls.csv`, {
+      timeoutMs: 120_000,
+    });
+    return {
+      csv: await response.blob(),
+      truncated: response.headers.get('X-Export-Truncated') === 'true',
+    };
   },
 };

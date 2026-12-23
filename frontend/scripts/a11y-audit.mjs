@@ -31,9 +31,8 @@ async function audit(label, prepare, colorScheme = 'light') {
     colorScheme,
   });
   const page = await context.newPage();
-  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(800);
-  if (prepare) await prepare(page);
+  await page.goto(BASE_URL);
+  await prepare(page);
 
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
 
@@ -52,57 +51,67 @@ async function audit(label, prepare, colorScheme = 'light') {
   await context.close();
 }
 
-const openFirstCall = async (page) => {
-  await page.locator('.row').first().click();
-  await page.waitForTimeout(1200);
+// Each view waits for its own content rather than for a fixed delay. With a
+// delay, an API slower than the delay left axe auditing the loading spinner,
+// which passes whatever is wrong with the page behind it.
+const visible = (page, selector) =>
+  page.locator(selector).first().waitFor({ state: 'visible', timeout: 15_000 });
+
+const openCall = async (page, row) => {
+  await row.click();
+  await visible(page, '.score-table');
 };
+
+const openFirstCall = (page) => openCall(page, page.locator('.row').first());
 
 // The conversation-dynamics panel only renders for a call whose transcript
 // carried timings, so auditing "the first call" would silently skip it
 // depending on import order. `stark timed discovery` is the timed example
 // seeded from examples/transcripts.
 const openTimedCall = async (page) => {
-  const row = page.locator('.row', { hasText: 'stark timed discovery' }).first();
-  if ((await row.count()) === 0) {
-    throw new Error(
-      'No timed call found. Seed examples/transcripts so the dynamics panel is audited.',
-    );
-  }
-  await row.click();
-  await page.waitForTimeout(1200);
+  await openCall(page, page.locator('.row', { hasText: 'stark timed discovery' }).first());
+  await visible(page, '#dynamics-heading');
 };
 
-await audit('Call list', null);
+const openPipeline = async (page) => {
+  await page.getByRole('button', { name: 'Pipeline' }).click();
+  await visible(page, '.tiles');
+};
+
+const openPasteForm = async (page) => {
+  await page.getByRole('button', { name: 'Add call' }).click();
+  await page.getByRole('button', { name: 'Paste text' }).click();
+  // Filled in, because axe skips the contrast of a disabled button.
+  await page.getByLabel('Transcript').fill('Rep: Hello\nProspect: Hi');
+};
+
+await audit('Call list', (page) => visible(page, '.row'));
 await audit('Call detail', openFirstCall);
 await audit('Call detail', openFirstCall, 'dark');
 await audit('Conversation dynamics', openTimedCall);
 await audit('Conversation dynamics', openTimedCall, 'dark');
 await audit('Score breakdown expanded', async (page) => {
   await openFirstCall(page);
-  const toggle = page.locator('.evidence-toggle').first();
-  if (await toggle.count()) {
-    await toggle.click();
-    await page.waitForTimeout(400);
-  }
+  await page.locator('.evidence-toggle').first().click();
 });
-await audit('Pipeline', async (page) => {
-  await page.getByRole('button', { name: 'Pipeline' }).click();
-  await page.waitForTimeout(1200);
+await audit('Transcript expanded', async (page) => {
+  await openFirstCall(page);
+  await page.getByRole('button', { name: /full transcript/ }).click();
+  await visible(page, '.transcript');
 });
-await audit('Pipeline', async (page) => {
-  await page.getByRole('button', { name: 'Pipeline' }).click();
-  await page.waitForTimeout(1200);
-}, 'dark');
-await audit('Add call', async (page) => {
-  await page.getByRole('button', { name: 'Add call' }).click();
-  await page.waitForTimeout(600);
-});
+await audit('Pipeline', openPipeline);
+await audit('Pipeline', openPipeline, 'dark');
+await audit('Add call', (page) =>
+  page.getByRole('button', { name: 'Add call' }).click(),
+);
+await audit('Add call, pasted text', openPasteForm);
+await audit('Add call, pasted text', openPasteForm, 'dark');
 
 // Keyboard reachability: every primary control must be operable without a mouse.
 const keyboardContext = await browser.newContext();
 const page = await keyboardContext.newPage();
-await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-await page.waitForTimeout(600);
+await page.goto(BASE_URL);
+await visible(page, '.row');
 
 const reached = new Set();
 for (let i = 0; i < 30; i += 1) {
