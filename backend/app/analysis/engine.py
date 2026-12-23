@@ -29,6 +29,7 @@ from app.domain.models import (
     ENGINE_VERSION,
     AnalysisMetadata,
     CallAnalysis,
+    SpeakerRole,
     Transcript,
     utcnow,
 )
@@ -86,7 +87,21 @@ class AnalysisEngine:
         # Roles first: signal attribution, talk metrics and per-role sentiment
         # all depend on knowing who is who.
         transcript = diarization.infer_roles(transcript)
-        if all(seg.role.value == "unknown" for seg in transcript.segments):
+        unattributed = dynamics_mod.unattributed_share(transcript)
+        roles_uncertain = unattributed > diarization.MAX_UNATTRIBUTED_SHARE
+        if roles_uncertain and len({s.speaker.lower() for s in transcript.segments}) > 2:
+            unplaced = list(dict.fromkeys(
+                seg.speaker for seg in transcript.segments
+                if seg.role is SpeakerRole.UNKNOWN
+            ))
+            names = ", ".join(unplaced[:3]) + (", ..." if len(unplaced) > 3 else "")
+            warnings.append(
+                f"{unattributed:.0%} of the talk is from speakers whose side of "
+                f"the call is not known ({names}). No talk ratio is reported and "
+                "engagement is scored neutrally. Label every speaker with a "
+                "role, for example Rep, Sales Engineer, Prospect or Customer 2."
+            )
+        elif roles_uncertain:
             warnings.append(
                 "Speaker roles could not be inferred. Signals are attributed "
                 "conservatively and engagement is scored neutrally. Supply a "
@@ -103,6 +118,12 @@ class AnalysisEngine:
         detected_signals = signals.detect_signals(transcript)
         objections = signals.detect_objections(transcript)
         talk = outcome_mod.compute_talk_metrics(transcript)
+        if roles_uncertain:
+            talk = talk.model_copy(update={
+                "roles_uncertain": True,
+                "rep_talk_ratio": 0.0,
+                "prospect_talk_ratio": 0.0,
+            })
         call_outcome = outcome_mod.classify_outcome(transcript)
         if call_outcome.superseded_rejection is not None:
             # Overriding a rejection is a judgement call, so say so where a

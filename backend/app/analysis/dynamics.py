@@ -47,6 +47,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import pairwise
 
+from app.analysis.diarization import MAX_UNATTRIBUTED_SHARE
 from app.domain.models import (
     ConversationDynamics,
     SpeakerRole,
@@ -159,13 +160,33 @@ def has_usable_timings(transcript: Transcript) -> bool:
     return timed * 2 >= len(transcript.segments)
 
 
+def unattributed_share(transcript: Transcript) -> float:
+    """Share of the talk from speakers whose side of the call is unknown.
+
+    By words or, when the transcript is timed, by seconds, whichever is larger:
+    one answer for the whole call, so the word ratio and the time ratio are
+    either both trusted or both withheld (see ``MAX_UNATTRIBUTED_SHARE``).
+    """
+    def share(amounts: list[tuple[SpeakerRole, float]]) -> float:
+        total = sum(amount for _, amount in amounts)
+        unknown = sum(a for role, a in amounts if role is SpeakerRole.UNKNOWN)
+        return unknown / total if total > 0 else 0.0
+
+    by_words = share([(s.role, s.word_count) for s in transcript.segments])
+    if not has_usable_timings(transcript):
+        return by_words
+    by_time = share([(s.role, s.duration_s or 0.0) for s in transcript.segments])
+    return max(by_words, by_time)
+
+
 def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
     """Compute what the timings support, and report what they do not.
 
     Role inference is assumed to have run already (the engine does it before
     calling this). Where roles are unknown the per-role figures stay ``None``
     while the whole-call ones -- dead air, overtalk -- are still computed,
-    since those do not depend on knowing who is who.
+    since those do not depend on knowing who is who. Figures that split the
+    call in two also stay ``None`` when too much of the talk has no known side.
     """
     if not has_usable_timings(transcript):
         return ConversationDynamics(
@@ -199,6 +220,9 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
     prospect_time = sum(t.duration_s for t in prospect_turns)
     attributed = rep_time + prospect_time
 
+    both_sides_known = bool(rep_turns and prospect_turns)
+    split_is_sound = unattributed_share(transcript) <= MAX_UNATTRIBUTED_SHARE
+
     interruptions_by_rep, interruptions_by_prospect, overtalk = _overlaps(turns)
     rep_latency, prospect_latency = _latencies(turns)
 
@@ -208,7 +232,9 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
         rep_talk_seconds=round(rep_time, 2) if rep_turns else None,
         prospect_talk_seconds=round(prospect_time, 2) if prospect_turns else None,
         rep_talk_time_ratio=(
-            round(rep_time / attributed, 4) if attributed > 0 and rep_turns else None
+            round(rep_time / attributed, 4)
+            if attributed > 0 and rep_turns and split_is_sound
+            else None
         ),
         longest_rep_monologue_s=(
             round(max(t.duration_s for t in rep_turns), 2) if rep_turns else None
@@ -219,8 +245,10 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
             else None
         ),
         turn_count=len(turns),
-        interruptions_by_rep=interruptions_by_rep,
-        interruptions_by_prospect=interruptions_by_prospect,
+        interruptions_by_rep=interruptions_by_rep if both_sides_known else None,
+        interruptions_by_prospect=(
+            interruptions_by_prospect if both_sides_known else None
+        ),
         overtalk_seconds=round(overtalk, 2),
         rep_speech_rate_wpm=_speech_rate(rep_turns),
         prospect_speech_rate_wpm=_speech_rate(prospect_turns),
@@ -234,7 +262,9 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
             if span > 0
             else None
         ),
-        prospect_share_by_third=_share_by_third(turns, call_start, call_end),
+        prospect_share_by_third=(
+            _share_by_third(turns, call_start, call_end) if split_is_sound else None
+        ),
     )
 
 
@@ -384,7 +414,7 @@ def describe(dynamics: ConversationDynamics) -> list[str]:
             "the common coaching guideline is 2.5."
         )
 
-    if dynamics.interruptions_by_rep >= 3:
+    if (dynamics.interruptions_by_rep or 0) >= 3:
         notes.append(
             f"Rep started speaking over the prospect {dynamics.interruptions_by_rep} "
             "times."

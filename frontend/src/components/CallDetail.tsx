@@ -154,6 +154,16 @@ export function CallDetailView({
 
   const unaddressed = analysis.objections.filter((o) => !o.addressed);
 
+  // Seconds when the transcript is timed, words otherwise, and nothing when the
+  // call could not be split into two sides. Two zeros mean the same thing in
+  // analyses stored before `roles_uncertain` existed.
+  const { dynamics, talk_metrics: talk } = analysis;
+  const timeRatio = dynamics.rep_talk_time_ratio;
+  const splitKnown =
+    !talk.roles_uncertain && talk.rep_talk_ratio + talk.prospect_talk_ratio > 0;
+  const talkBasis =
+    timeRatio !== null ? 'of airtime' : splitKnown ? 'of words' : 'sides not known';
+
   return (
     <article className="detail">
       {error && <ErrorNotice error={error} />}
@@ -281,31 +291,22 @@ export function CallDetailView({
             </dd>
           </div>
           <div>
-            <dt>
-              {analysis.dynamics.available ? 'Talk time (rep)' : 'Talk ratio (rep)'}
-            </dt>
+            <dt>{timeRatio !== null ? 'Talk time (rep)' : 'Talk ratio (rep)'}</dt>
             <dd>
-              {formatPercent(
-                analysis.dynamics.available
-                  ? analysis.dynamics.rep_talk_time_ratio
-                  : analysis.talk_metrics.rep_talk_ratio,
-              )}
-              <span className="muted small">
-                {' '}
-                {analysis.dynamics.available ? 'of airtime' : 'of words'}
-              </span>
+              {formatPercent(timeRatio ?? (splitKnown ? talk.rep_talk_ratio : null))}
+              <span className="muted small"> {talkBasis}</span>
             </dd>
           </div>
           <div>
             <dt>Rep questions</dt>
-            <dd>{analysis.talk_metrics.question_count_rep}</dd>
+            <dd>{splitKnown || talk.question_count_rep > 0 ? talk.question_count_rep : '—'}</dd>
           </div>
         </dl>
 
         <SentimentTimeline points={analysis.sentiment.timeline} />
       </section>
 
-      <ConversationDynamics dynamics={analysis.dynamics} />
+      <ConversationDynamics dynamics={dynamics} />
 
       {analysis.summary.key_quotes.length > 0 && (
         <section className="panel" aria-labelledby="quotes-heading">

@@ -277,11 +277,13 @@ def _detect_risks(
         risks.append(RiskFlag.COMPETITOR_INCUMBENT)
 
     # Only judge talk balance when roles were actually inferred.
-    if talk.prospect_talk_ratio > 0.0:
-        if talk.prospect_talk_ratio < 0.15:
-            risks.append(RiskFlag.LOW_ENGAGEMENT)
-        if _is_monologue(talk, dynamics):
-            risks.append(RiskFlag.REP_MONOLOGUE)
+    if 0.0 < talk.prospect_talk_ratio < 0.15:
+        risks.append(RiskFlag.LOW_ENGAGEMENT)
+    # A stretch by a known rep is measured even when the split is withheld.
+    if (talk.prospect_talk_ratio > 0.0 or talk.roles_uncertain) and _is_monologue(
+        talk, dynamics
+    ):
+        risks.append(RiskFlag.REP_MONOLOGUE)
 
     if sentiment.trend < -0.25:
         risks.append(RiskFlag.NEGATIVE_SENTIMENT_TREND)

@@ -1,0 +1,43 @@
+WEBVTT
+
+NOTE
+Issue #44. The same call as three-speakers-unlabelled.vtt with the speakers
+labelled, which is all it takes to attribute it correctly.
+
+1
+00:00:00.000 --> 00:00:14.000
+<v Rep>Hi Sam, I'm calling from Northwind with my colleague. We help
+companies stop babysitting data pipelines. Can I ask what you run today?
+
+2
+00:00:14.600 --> 00:00:24.000
+<v Prospect>We currently run about eighty jobs by hand. It is a completely
+manual process and it costs us two days a week.
+
+3
+00:00:24.500 --> 00:00:52.000
+<v Sales Engineer>That is very common. Our platform watches each job, retries the
+ones that fail for a known reason, and pages someone only when a person is
+needed. Setup is a read-only connection to your scheduler, and most teams see
+the first alerts inside a day without changing any of their existing jobs.
+
+4
+00:00:52.600 --> 00:01:02.000
+<v Prospect>That sounds useful. We have budget approved for this quarter, and
+we need it live by March.
+
+5
+00:01:02.500 --> 00:01:28.000
+<v Sales Engineer>March is realistic. The first week is the connection and the
+second is tuning which failures count as noise. After that your team mostly
+looks at a short weekly report, and I would be the one answering questions
+while you get comfortable with how the retries behave.
+
+6
+00:01:28.500 --> 00:01:38.000
+<v Rep>Shall we book a working session, so you can both look at a real
+pipeline together?
+
+7
+00:01:38.500 --> 00:01:44.000
+<v Prospect>Tuesday works for me. Send the invite and I'll bring the list.

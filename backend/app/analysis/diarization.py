@@ -25,6 +25,14 @@ from app.domain.models import SpeakerRole, Transcript
 # Below this margin between the two sides' scores, the call is left unlabelled.
 _DECISION_MARGIN = 0.15
 
+# The most talk that may belong to speakers with no known side before a call
+# stops being treated as two-party. Leaving out a share u moves the rep's talk
+# ratio r by at most u * max(r, 1 - r), so at 10% a normally balanced call is
+# off by five to six points. That is the gap published samples put between won
+# and lost calls (57% against 62%), so any more and the ratio says nothing. It
+# still absorbs a wrong-room interjection or a colleague saying goodbye.
+MAX_UNATTRIBUTED_SHARE = 0.10
+
 _REP_MATCHER = PhraseMatcher([(p, 1.0, "rep") for p in REP_MARKERS])
 _PROSPECT_MATCHER = PhraseMatcher([(p, 1.0, "prospect") for p in PROSPECT_MARKERS])
 
@@ -126,37 +134,48 @@ def infer_roles(transcript: Transcript) -> Transcript:
 
 
 def _assign(stats: dict[str, _SpeakerStats]) -> dict[str, SpeakerRole]:
+    total_words = sum(s.words for s in stats.values())
+
+    def negligible(speakers: list[str]) -> bool:
+        words = sum(stats[s].words for s in speakers)
+        return words <= MAX_UNATTRIBUTED_SHARE * total_words
+
     # An explicit label anywhere in the transcript is authoritative.
     explicit = {
         speaker: role
         for speaker in stats
         if (role := _role_from_label(speaker)) is not None
     }
+    resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN) | explicit
+    unnamed = sorted(
+        (s for s in stats if s not in explicit),
+        key=lambda s: stats[s].words,
+        reverse=True,
+    )
     if explicit:
-        resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN)
-        resolved.update(explicit)
-        # With one side named, the other side of a two-party call follows.
-        if len(stats) == 2 and len(explicit) == 1:
-            named, named_role = next(iter(explicit.items()))
-            other = next(s for s in stats if s != named)
-            resolved[other] = (
-                SpeakerRole.PROSPECT if named_role is SpeakerRole.REP
+        # With one side named, the only other substantial speaker is the other.
+        sides = set(explicit.values())
+        if len(sides) == 1 and unnamed and negligible(unnamed[1:]):
+            resolved[unnamed[0]] = (
+                SpeakerRole.PROSPECT if SpeakerRole.REP in sides
                 else SpeakerRole.REP
             )
         return resolved
 
     # A single speaker (undiarised transcript) cannot be split by role.
     if len(stats) < 2:
-        return dict.fromkeys(stats, SpeakerRole.UNKNOWN)
+        return resolved
 
-    # Rank the two most substantial speakers; extras stay unknown.
-    ranked = sorted(stats.items(), key=lambda kv: kv[1].words, reverse=True)[:2]
-    (a_name, a), (b_name, b) = ranked
+    # The comparison below only means something between two speakers. With a
+    # third doing real talking, the top two may well be on the same side.
+    if not negligible(unnamed[2:]):
+        return resolved
 
+    a_name, b_name = unnamed[:2]
+    a, b = stats[a_name], stats[b_name]
     score_a = _rep_likelihood(a, b)
     score_b = _rep_likelihood(b, a)
 
-    resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN)
     if abs(score_a - score_b) < _DECISION_MARGIN:
         return resolved
 

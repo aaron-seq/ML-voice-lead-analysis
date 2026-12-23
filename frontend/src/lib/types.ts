@@ -130,6 +130,11 @@ export interface CallSummary {
 }
 
 export interface TalkMetrics {
+  /**
+   * Too much of the talk is from speakers whose side is unknown to split the
+   * call in two. Both ratios are then 0, meaning withheld rather than measured.
+   */
+  roles_uncertain: boolean;
   rep_talk_ratio: number;
   prospect_talk_ratio: number;
   longest_rep_monologue_words: number;
@@ -154,8 +159,9 @@ export interface ConversationDynamics {
   longest_rep_monologue_s: number | null;
   longest_prospect_turn_s: number | null;
   turn_count: number;
-  interruptions_by_rep: number;
-  interruptions_by_prospect: number;
+  /** Null when either side is unknown. */
+  interruptions_by_rep: number | null;
+  interruptions_by_prospect: number | null;
   overtalk_seconds: number;
   rep_speech_rate_wpm: number | null;
   prospect_speech_rate_wpm: number | null;

@@ -138,7 +138,33 @@ speaker's side, and any number of people can be on each side:
 - A job title does not change sides. `Sales Lead` is a seller, `Prospect - Head
   of Sales` a buyer. `Engineering Lead` could be either, so it states no side.
 - A label that names both sides (`Buyer's Agent`) states neither.
-- When one of two speakers is labelled, the other is on the other side.
+- When only one side is labelled and one other person does the rest of the
+  talking, that person is on the other side.
+
+**Without labels**, the engine compares two speakers: who uses a seller's
+phrases, who asks more questions, who spoke first. That only works for two. If
+the evidence is close, or a third speaker carries real weight, every role stays
+`unknown` rather than being guessed.
+
+### When the sides are uncertain
+
+If more than **10% of the talk** (by words or by airtime, whichever is larger)
+is from speakers whose side is unknown, `talk_metrics.roles_uncertain` is `true`
+and the call is not split in two:
+
+- No talk ratio. `dynamics.rep_talk_time_ratio` and `prospect_share_by_third`
+  are `null`, both `talk_metrics` ratios are `0`, the CSV export leaves them
+  blank, and the dashboard shows "—".
+- Engagement is scored neutrally (6 of 12 points) and the low-engagement risk is
+  not judged. A long stretch by a labelled rep is still flagged, because its
+  length does not depend on anyone else.
+- A warning says how much of the talk is unplaced, names the speakers and says
+  how to label them.
+
+Why 10%: leaving out a share *u* of the talk moves the rep's ratio *r* by at most
+*u* × max(*r*, 1 − *r*). At 10% that is five to six points on a normally balanced
+call, about the gap published samples put between won and lost calls. A third
+voice saying "sorry, wrong room" stays well under it and changes nothing.
 
 ## Confidence
 
