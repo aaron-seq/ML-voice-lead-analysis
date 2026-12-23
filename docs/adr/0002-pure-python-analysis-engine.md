@@ -26,10 +26,9 @@ analyzer rather than failing the analysis.
 
 ## Consequences
 
-**Good.** Install is ~15 MB. Measured performance (see
-`tests/test_benchmarks.py`): 2.2 ms for a 40-turn call, 472 calls/s
-single-threaded. Runs in CI, a Lambda, or a notebook with no setup. Fully
-deterministic, which a test asserts.
+**Good.** Install is about 65 MB with the API server. A 40-turn call takes 2 to 4 ms
+(run `pytest tests/test_benchmarks.py -s` for your machine). Runs in CI, a Lambda,
+or a notebook with no setup. Fully deterministic, which a test asserts.
 
 **Good.** Every score traces to a matched lexicon phrase, which is what makes
 the product's explainability claim true rather than aspirational.
@@ -42,7 +41,6 @@ model.
 
 ## Revisit if
 
-Lexicon coverage measurement (roadmap Phase 1) shows unacceptable recall on
-real transcripts, or multi-language support becomes a requirement. The
+Lexicon coverage measurement shows unacceptable recall on real transcripts, or multi-language support becomes a requirement. The
 `SentimentAnalyzer` protocol and the `analyzers` metadata field already exist to
 make a swap observable.

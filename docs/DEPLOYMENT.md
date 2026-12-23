@@ -48,9 +48,8 @@ pip install -r requirements.txt -r requirements-postgres.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
-Start one worker the first time on an empty PostgreSQL database: several can
-race to create the tables, which stops the server. The rate limiter is per
-process, so 4 workers allow 4× `RATE_LIMIT_PER_MINUTE`.
+Each worker has its own rate limit, so 4 workers allow 4× `RATE_LIMIT_PER_MINUTE`.
+On PostgreSQL, `RATE_LIMIT_BACKEND=postgres` makes them share one.
 
 ## Frontend
 
@@ -67,15 +66,10 @@ a rebuild.
 
 ## Database
 
-SQLite is the default and is genuinely fine for a single team — analyses are
-small and writes are infrequent. Move to PostgreSQL when you want concurrent
-writers, backups, or more than one API process: set `DATABASE_URL` as shown
-[here](CONFIGURATION.md#database).
-
-Tables are created at startup. For schema changes against a populated
-production database, introduce Alembic — see [OPERATIONS.md](OPERATIONS.md).
-
-`RATE_LIMIT_BACKEND=postgres` makes all workers share one rate limit.
+SQLite is the default and is enough for one team. Move to PostgreSQL when you want
+concurrent writers, backups or more than one API process: set `DATABASE_URL` as
+shown [here](CONFIGURATION.md#database). Tables are created at startup. See
+[schema changes](OPERATIONS.md#schema-changes) for upgrades.
 
 ## Object storage
 

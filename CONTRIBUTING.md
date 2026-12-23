@@ -2,24 +2,30 @@
 
 ## Setup
 
+You need Python 3.11+ and Node 20.9+.
+
 ```bash
 git clone https://github.com/aaron-seq/ML-voice-lead-analysis.git
-cd ML-voice-lead-analysis/backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-
-pytest                                  # 298 tests, ~10s
-pytest tests/test_benchmarks.py -s      # performance figures
-ruff check app tests                    # lint
-mypy app                                # types
-bandit -q -r app                        # security static analysis
-pip-audit -r requirements.txt --strict  # dependency advisories
+cd ML-voice-lead-analysis
+make setup
+make check
 ```
 
-### Running against PostgreSQL
+`make check` runs the lint, types, tests and dashboard build that CI runs. Without
+`make`, the commands are in the [Makefile](Makefile). CI also runs these, from
+`backend/` with the virtual environment active:
 
-Tests use a per-test SQLite file by default. Set `TEST_DATABASE_URL` to run the
-integration suite against the database production uses instead:
+```bash
+bandit -q -r app                        # static security analysis
+pip-audit -r requirements.txt --strict  # known vulnerabilities
+pytest tests/test_benchmarks.py -s      # performance figures
+```
+
+### PostgreSQL
+
+Tests use a temporary SQLite file each. To run the integration suite on
+PostgreSQL, use an empty database, because **every table is dropped** around each
+test:
 
 ```bash
 pip install -r requirements-postgres.txt
@@ -27,131 +33,80 @@ TEST_DATABASE_URL=postgresql+asyncpg://callsense:callsense@localhost:5432/callse
   pytest tests/integration
 ```
 
-A shared server has no per-test file isolation, so every table is dropped and
-recreated around each test. `TestDatabaseUnderTest` asserts the live engine is
-really speaking the dialect you asked for — the variable was previously
-exported by CI and read by nothing, so that job ran SQLite twice while
-reporting that it covered PostgreSQL.
+### Accessibility
 
-Frontend:
+CI checks the dashboard against WCAG 2.1 AA. With the API and dashboard running:
 
 ```bash
-cd frontend && npm install
-npm run lint && npm run type-check && npm run build
-npm audit --audit-level=high
+cd frontend
+npx playwright install chromium
+node scripts/a11y-audit.mjs
 ```
 
-Note that `next lint` no longer exists (removed in Next 16); `npm run lint` runs
-`eslint .` against `eslint.config.mjs`.
+## Add a phrase
 
-## The highest-value contribution: lexicon coverage
+This is the most useful contribution. CallSense misses phrases it has never seen.
 
-CallSense favours precision over recall, which means it misses phrasings it has
-never seen. If your team says something the engine does not detect, that is a
-bug worth reporting and an easy fix.
-
-1. Confirm the miss:
-
-   ```bash
-   python -m app.cli.main analyse your-call.txt
-   ```
-
-   A component sitting at `0.0` with a phrase in the transcript that should have
-   fired is the signature.
+1. Confirm the miss with `python -m app.cli.main analyse your-call.txt`. A
+   component sits at `0.0` although the prospect said something that should count.
 2. Add the phrase to `backend/app/analysis/lexicons.py`:
 
    ```python
    SignalType.BUDGET: [
        ("we have budget", 0.95),
-       ("your new phrase", 0.80),   # weight = how diagnostic, not how loud
+       ("your new phrase", 0.80),
    ],
    ```
-3. Add a test in `tests/unit/test_analysis.py`.
-4. Run `pytest`. `TestLexiconHygiene` will fail if the phrase already exists
-   under another signal type.
 
-Weight guidance:
+   | Weight | Meaning |
+   |---|---|
+   | 0.90–0.95 | Near-certain ("budget is approved", "I can approve") |
+   | 0.70–0.85 | Strong ("we need", "next steps") |
+   | 0.50–0.65 | Suggestive ("pricing", "timeline") |
+   | 0.35–0.50 | Weak, context only |
 
-| Range      | Meaning                                              |
-| ---------- | ---------------------------------------------------- |
-| 0.90–0.95 | Near-certain ("budget is approved", "I can approve") |
-| 0.70–0.85 | Strong ("we need", "next steps")                     |
-| 0.50–0.65 | Suggestive ("pricing", "timeline")                   |
-| 0.35–0.50 | Weak context only                                    |
+3. Add a test to `tests/unit/test_analysis.py` and run `pytest`.
+   `TestLexiconHygiene` fails if the phrase is already under another signal type.
 
-## Code standards
+If the change moves a score, see below.
 
-- **Domain and analysis code is strictly typed.** `mypy` enforces
-  `disallow_untyped_defs` on `app/analysis/*` and `app/domain/*`.
-- **The engine performs no I/O.** Anything in `app/analysis/` must be a pure
-  function of its inputs. This is what keeps it testable and deterministic.
-- **Every finding carries evidence.** A new detector must populate `Evidence`
-  with the transcript span that produced it.
-- **Comment the *why*.** The codebase explains non-obvious decisions and
-  trade-offs, not what the next line does.
-- `ruff format` is intentionally not enforced — `lexicons.py` is a hand-formatted
-  data table and auto-formatting makes it much harder to review.
-- **Every setting must do something.** A config field nothing reads is
-  fabricated functionality; `SECRET_KEY`, `SENTRY_DSN` and `ANALYSIS_TIMEOUT_S`
-  were removed for exactly that reason (see
-  [ADR 0005](docs/adr/0005-no-signing-secret.md)). If you add one, add the code
-  that consumes it in the same change.
+## Change a score
 
-## Testing standards
+`tests/golden/` pins the band, outcome and score of every example transcript and
+of the cases in `tests/golden/cases/`. When a change is meant to move them:
 
-Tests exercise the real engine, a real database and real storage. **Do not mock
-the service layer.** The previous suite mocked everything and passed while the
-product was broken end to end.
-
-- New analyzer behaviour → a test in `tests/unit/test_analysis.py` stating the
-  behaviour in its name.
-- New endpoint → a test in `tests/integration/test_api.py`.
-- New field the frontend reads → add it to `UI_CONTRACT` in
-  `tests/integration/test_contract.py`.
-
-### Changes that move scores
-
-`tests/golden/` pins the band, outcome and score of every transcript in
-`examples/transcripts/` plus targeted cases in `tests/golden/cases/`. The rest
-of the suite checks *properties*; this checks *values*, so a weight tweak that
-moves every call by eight points fails here instead of shipping unnoticed.
-
-When a change is **meant** to move scores:
-
-1. Bump `ENGINE_VERSION` in `backend/app/domain/models.py`, with a comment
-   saying what changed.
+1. Bump `ENGINE_VERSION` in `backend/app/domain/models.py`, and say in the comment
+   above it what changed.
 2. Run `pytest tests/golden --update-golden`.
-3. Commit the regenerated `tests/golden/expected.json` **in the same commit**
-   as the change. The fixture diff then shows a reviewer exactly which calls
-   moved, and by how much.
+3. Commit `expected.json` with the change, so the diff shows which calls moved.
 
-The update refuses to record moved scores if `ENGINE_VERSION` was not bumped.
-Stored analyses carry the version that produced them, and a scoring change
-under an unchanged version makes old and new results impossible to tell apart.
+To pin a new behaviour, add a transcript named after it to `tests/golden/cases/`
+and run the update. New cases need no version bump.
 
-Adding a case needs no bump: drop a transcript into `tests/golden/cases/` and
-run the update. Prefer a case that pins one specific behaviour, and say which
-in its filename.
+## Add a transcript format
 
-## Adding a transcript format
+Write a parser in `app/analysis/parsing.py` that returns a `Transcript`, call it
+from `parse_transcript` and add a test to `tests/unit/test_parsing.py`. Detect the
+format from its content, not the file extension: `.json` covers at least four
+shapes.
 
-1. Write a parser in `app/analysis/parsing.py` returning a `Transcript`.
-2. Dispatch to it from `parse_transcript` (detect from **content**, not the file
-   extension — `.json` covers at least four incompatible shapes).
-3. Add a round-trip test in `tests/unit/test_parsing.py`.
+## Rules
 
-## Architecture decisions
-
-Non-obvious decisions live in [docs/adr/](docs/adr/). If a change reverses one,
-update the ADR's *Revisit if* section rather than silently contradicting it. If a
-change makes a new non-obvious decision, add an ADR — five short sections, not a
-design document.
+- **Do not mock the service layer.** Tests use the real engine, database and
+  storage. An earlier suite mocked everything and passed while the product was
+  broken.
+- **The engine does no I/O.** Code in `app/analysis/` depends only on its inputs.
+- **Every finding carries evidence**: the quote that produced it.
+- **Every setting does something.** Add the code that reads it in the same change.
+- **A field the dashboard reads** goes in `UI_CONTRACT` in
+  `tests/integration/test_contract.py`.
+- **Comments say why**, not what the next line does.
+- **Do not run `ruff format`.** `lexicons.py` is a hand-aligned table.
+- **Say what does not work.** If something is partial, the docs say so.
+- **Record a decision that was not obvious** as a short [ADR](docs/adr/README.md).
 
 ## Pull requests
 
-- Conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
-- CI must be green: lint, types, tests, Postgres integration, frontend build,
-  end-to-end smoke.
-- If a change alters scores, bump `ENGINE_VERSION` in `app/domain/models.py` and
-  say so in the PR — stored analyses record the version that produced them.
-- Be honest in documentation. If something is partial, say it is partial.
+Use conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`)
+and get CI green. Report security problems privately, as [SECURITY.md](docs/SECURITY.md#reporting-a-vulnerability)
+describes.

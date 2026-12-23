@@ -8,7 +8,7 @@
 
 export type LeadBand = 'hot' | 'warm' | 'cold' | 'disqualified';
 
-export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type AnalysisStatus = 'pending' | 'completed' | 'failed';
 
 export type SpeakerRole = 'rep' | 'prospect' | 'unknown';
 

@@ -65,7 +65,7 @@ detail endpoint for that.
 | `sort_desc` | bool | Default true |
 | `search` | string | Case-insensitive substring of the title |
 | `band` | repeatable | `hot`, `warm`, `cold`, `disqualified` |
-| `status` | repeatable | `pending`, `running`, `completed`, `failed` |
+| `status` | repeatable | `pending`, `completed`, `failed` |
 | `outcome` | repeatable | See outcome labels below |
 | `owner` | string | Exact match |
 | `min_score`, `max_score` | 0–100 | |
@@ -202,7 +202,7 @@ For an untimed transcript the block reports why:
 `interruptions_by_rep: 0` is a measurement, not missing data — render against
 `available`, never truthiness. In an available block, a `null` talk ratio or
 interruption count means it is
-[uncertain who is on which side](SCORING.md#when-the-sides-are-uncertain).
+[uncertain who is on which side](SCORING.md#which-side-each-speaker-is-on).
 Meanings and the scoring position of each field are in
 [SCORING.md](SCORING.md#conversation-dynamics).
 
@@ -258,7 +258,8 @@ narrow the filters and export again.
 
 ### `GET /api/v1/audit`  *(admin)*
 
-Recent audit events: ingest, re-analyse, delete, export. `limit` 1–500.
+Recent audit events: ingest and re-analyse (failed ones included), edit, delete and
+export. `limit` 1–500.
 
 Admin-only: the log names the principal behind every upload, export and
 deletion, so it is not readable by the analysts it records.
