@@ -19,16 +19,26 @@ from __future__ import annotations
 import codecs
 import json
 import re
+from collections import Counter
 from typing import Any
 
+from app.analysis.lexicons import STOPWORDS
 from app.analysis.text import clean_transcript_text, split_sentences
 from app.core.errors import EmptyTranscriptError, UnsupportedFormatError
 from app.domain.models import SpeakerRole, Transcript, TranscriptSegment
 
+# A speaker name starts with a letter of any script ("Élodie", "Прия") and holds
+# no sentence punctuation. Its length is bounded, which bounds backtracking.
+_NAME = r"(?P<speaker>[^\W\d_][^:<>\[\]{}\"\u201c\u201d?!,;\t]{0,40}?)"
 _SPEAKER_LINE_RE = re.compile(
-    r"^\s*(?:\[(?P<ts1>[\d:.,]+)\]\s*)?"
-    r"(?P<speaker>[A-Za-z][\w .'-]{0,40}?)\s*[:>]\s*"
-    r"(?P<text>.+)$"
+    r"^\s*(?:\[(?P<ts>[\d:.,]+)\]\s*)?"
+    # The colon in "10:30" or "https://" does not end a name.
+    + _NAME + r"\s*(?!(?<=\d):\d|://)[:>]\s*"
+    r"(?P<text>.*)$"
+)
+# "Dana Lee  0:12" or "Dana Lee (00:12):", with the speech on the lines below.
+_SPEAKER_HEADER_RE = re.compile(
+    "^" + _NAME + r"\s+[\[(]?(?P<ts>\d{1,2}(?::\d{2}){1,2})[\])]?(?:\s*:)?(?P<text>)$"
 )
 _VTT_CUE_RE = re.compile(
     r"(?P<start>\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*"
@@ -38,6 +48,7 @@ _VTT_CUE_RE = re.compile(
 # text.py: a match never scans past the next opener, which keeps parsing linear.
 _VTT_VOICE_RE = re.compile(r"<v\s([^<>]+)>", re.IGNORECASE)
 _VTT_TAG_RE = re.compile(r"</?[a-z][^<>]*>")
+_VTT_COMMENT_RE = re.compile(r"(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)")
 
 
 def _timestamp_to_seconds(value: str) -> float:
@@ -193,16 +204,54 @@ def parse_json(payload: dict[str, Any]) -> Transcript:
 # --------------------------------------------------------------------------
 
 
+def _subtitle_cues(
+    content: str, is_vtt: bool
+) -> list[tuple[re.Match[str], list[str]]]:
+    """Each cue's timing with its lines of text, in order.
+
+    Only headers, comments, cue numbers and cue identifiers are left out. Text
+    separated from its cue by a blank line still belongs to that cue.
+    """
+    # Padded so that the lines around the first and last line can be inspected.
+    lines = ["", *(line.strip() for line in content.splitlines()), "", ""]
+    timings = [_VTT_CUE_RE.search(line) for line in lines]
+    cues: list[tuple[re.Match[str], list[str]]] = []
+    leading: list[str] = []
+    is_comment = False
+    for i in range(1, len(lines) - 2):
+        line, timing = lines[i], timings[i]
+        starts_block = not lines[i - 1]
+        if starts_block:
+            is_comment = is_vtt and _VTT_COMMENT_RE.match(line) is not None
+        if timing:
+            is_comment = False
+            # Whisper's console output puts the text after a bracketed timing.
+            # Anything else after a timing is cue settings.
+            rest = line[timing.end():]
+            text = rest[1:] if rest.startswith("]") else ""
+            cues.append((timing, [*leading, text]))
+            leading = []
+            continue
+
+        names_next_cue = timings[i + 1] and (starts_block or line.isdigit())
+        # Double-spaced files put a blank line between the number and the timing.
+        numbers_next_cue = (
+            line == str(len(cues) + 1) and not lines[i + 1] and timings[i + 2]
+        )
+        if not line or is_comment or names_next_cue or numbers_next_cue:
+            continue
+        if cues:
+            cues[-1][1].append(line)
+        elif not is_vtt:
+            leading.append(line)
+    return cues
+
+
 def parse_subtitles(content: str) -> Transcript:
     """WebVTT / SRT. Cue numbers and styling blocks are discarded."""
+    is_vtt = "WEBVTT" in content[:64].upper()
     raw: list[dict[str, Any]] = []
-    blocks = re.split(r"\n\s*\n", content.strip())
-    for block in blocks:
-        match = _VTT_CUE_RE.search(block)
-        if not match:
-            continue
-        lines = [ln for ln in block.splitlines() if not _VTT_CUE_RE.search(ln)]
-        lines = [ln for ln in lines if not ln.strip().isdigit()]
+    for timing, lines in _subtitle_cues(content, is_vtt):
         text = " ".join(lines).strip()
         if not text:
             continue
@@ -223,13 +272,13 @@ def parse_subtitles(content: str) -> Transcript:
         raw.append({
             "speaker": speaker,
             "text": text,
-            "start_s": _timestamp_to_seconds(match.group("start")),
-            "end_s": _timestamp_to_seconds(match.group("end")),
+            "start_s": _timestamp_to_seconds(timing.group("start")),
+            "end_s": _timestamp_to_seconds(timing.group("end")),
         })
 
     if not raw:
         raise UnsupportedFormatError("No subtitle cues found")
-    return _finalise(raw, "vtt" if "WEBVTT" in content[:64].upper() else "srt")
+    return _finalise(raw, "vtt" if is_vtt else "srt")
 
 
 # --------------------------------------------------------------------------
@@ -237,34 +286,74 @@ def parse_subtitles(content: str) -> Transcript:
 # --------------------------------------------------------------------------
 
 
+def _reads_as_name(label: str) -> bool:
+    """False for the start of a sentence, such as "and the thing is: price"."""
+    words = label.split()
+    return (
+        len(words) == 1
+        or not (words[0][0].islower() or words[-1][0].islower())
+        or STOPWORDS.isdisjoint(words)
+    )
+
+
+def _find_turns(pattern: re.Pattern[str], lines: list[str]) -> dict[int, re.Match[str]]:
+    """Lines that open a speaker's turn, by line number.
+
+    A label that recurs is a speaker. One that appears once must also look like
+    a name and carry something, or it is a line of speech that has a colon.
+    """
+    matches = {i: m for i, line in enumerate(lines) if (m := pattern.match(line))}
+    seen = Counter(m["speaker"].lower() for m in matches.values())
+    return {
+        i: m
+        for i, m in matches.items()
+        if seen[m["speaker"].lower()] > 1
+        or ((m["text"] or m["ts"]) and _reads_as_name(m["speaker"]))
+    }
+
+
 def parse_text(content: str) -> Transcript:
     """Diarised or undiarised plain text.
 
-    A document counts as diarised when at least a third of its non-empty lines
-    carry a ``Speaker:`` prefix and at least two distinct speakers appear. The
+    A document counts as diarised when at least two distinct speakers appear and
+    either a third of its non-empty lines open a turn or two speakers recur. The
     threshold avoids misreading prose containing a stray colon as a transcript.
+
+    A line that opens no turn continues the one above it, as in a file wrapped
+    at a fixed width. Text above the first label joins the first turn: nothing
+    in the file is left out.
     """
-    lines = [ln for ln in content.splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
     if not lines:
         raise EmptyTranscriptError("Transcript is empty")
 
-    labelled: list[tuple[str, str, float | None]] = []
-    for line in lines:
-        match = _SPEAKER_LINE_RE.match(line)
-        if match and len(match.group("speaker")) <= 40:
-            ts = match.group("ts1")
-            labelled.append((
-                match.group("speaker").strip(),
-                match.group("text").strip(),
-                _timestamp_to_seconds(ts) if ts else None,
-            ))
-
-    speakers = {name.lower() for name, _, _ in labelled}
-    if len(labelled) >= max(2, len(lines) // 3) and len(speakers) >= 2:
-        raw = [
-            {"speaker": name, "text": text, "start_s": ts}
-            for name, text, ts in labelled
-        ]
+    turns = max(
+        _find_turns(_SPEAKER_LINE_RE, lines),
+        _find_turns(_SPEAKER_HEADER_RE, lines),
+        key=len,
+    )
+    speakers = Counter(m["speaker"].lower() for m in turns.values())
+    recurring = sum(count > 1 for count in speakers.values())
+    if len(speakers) >= 2 and (
+        len(turns) >= max(2, len(lines) // 3) or recurring >= 2
+    ):
+        raw: list[dict[str, Any]] = []
+        spoken = lines[: min(turns)]
+        for i in range(min(turns), len(lines)):
+            turn = turns.get(i)
+            if turn is None:
+                spoken.append(lines[i])
+                continue
+            if raw:
+                spoken = []
+            spoken.append(turn["text"])
+            raw.append({
+                "speaker": turn["speaker"],
+                "text": spoken,
+                "start_s": _timestamp_to_seconds(turn["ts"]) if turn["ts"] else None,
+            })
+        for item in raw:
+            item["text"] = " ".join(item["text"])
         return _finalise(raw, "diarized_text")
 
     # Undiarised: split into sentences so the timeline still has resolution.

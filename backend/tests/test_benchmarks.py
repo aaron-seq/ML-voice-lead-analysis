@@ -139,8 +139,11 @@ class TestParsingScalesLinearly:
             (CUE, "<v a"),
             (CUE, "<a"),
             (CUE + "<v", " "),
+            (CUE, "go on\n"),
+            ("Rep: hi\nClient: hello\n", "go on\n"),
+            ("Client", " "),
+            ("Client 0:12", " "),
         ],
-        ids=["bracket", "paren", "voice", "tag", "voice-space"],
     )
     def test_repeated_unit(self, prefix: str, unit: str):
         def fastest(size: int) -> float:

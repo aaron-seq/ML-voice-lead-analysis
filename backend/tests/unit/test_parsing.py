@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import textwrap
+from pathlib import Path
 
 import pytest
 
 from app.analysis.parsing import parse_transcript
 from app.core.errors import EmptyTranscriptError, UnsupportedFormatError
+
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "transcripts"
 
 
 class TestPlainText:
@@ -177,6 +181,117 @@ class TestNormalisation:
         transcript = parse_transcript("Rep: Hello.\nProspect: Hi there.")
         assert transcript.duration_s is None
         assert transcript.estimated_duration_s() > 0
+
+
+def turns(content: str) -> list[tuple[str, str]]:
+    return [(s.speaker, s.text) for s in parse_transcript(content).segments]
+
+
+class TestSpeechIsNeverDropped:
+    """Every spoken word in the file is in the transcript, under some speaker."""
+
+    @pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.txt")), ids=lambda p: p.name)
+    @pytest.mark.parametrize("width", [30, 60, 80])
+    def test_wrapped_files_read_like_unwrapped_ones(self, path, width):
+        content = path.read_text(encoding="utf-8")
+        wrapped = "\n".join(
+            textwrap.fill(line, width) for line in content.splitlines()
+        )
+        assert turns(wrapped) == turns(content)
+
+    def test_continuation_lines_belong_to_the_turn_above(self):
+        assert turns(
+            "Rep: Hi, thanks for joining.\n"
+            "Prospect: We have a real problem\n"
+            "and honestly we have budget approved\n\n"
+            "for this quarter.\n"
+            "Rep: Great.\n"
+        ) == [
+            ("Rep", "Hi, thanks for joining."),
+            ("Prospect", "We have a real problem and honestly we have budget "
+                         "approved for this quarter."),
+            ("Rep", "Great."),
+        ]
+
+    def test_continuation_with_a_colon_is_not_a_speaker(self):
+        assert turns(
+            "Rep: When suits you?\n"
+            "Prospect: Let's say\n"
+            "at 10:30 on Monday, see\n"
+            "https://example.com and\n"
+            "the thing is: bring pricing\n"
+            "Rep: Will do.\n"
+        )[1] == (
+            "Prospect",
+            "Let's say at 10:30 on Monday, see https://example.com and "
+            "the thing is: bring pricing",
+        )
+
+    def test_text_above_the_first_label_is_kept(self):
+        assert turns("so we begin\nRep: Hello.\nProspect: Hi.\n") == [
+            ("Rep", "so we begin Hello."), ("Prospect", "Hi."),
+        ]
+
+    @pytest.mark.parametrize(
+        "header", ["{name}  {time}", "{name} ({time}):", "{name} [{time}]"]
+    )
+    def test_name_and_timestamp_on_their_own_line(self, header):
+        content = "\n\n".join(
+            header.format(name=name, time=time) + "\n" + text
+            for name, time, text in [
+                ("Dana Lee", "0:12", "Hi, two things: pricing\nand timing."),
+                ("Sam Roy", "0:19", "We have budget approved."),
+                ("Dana Lee", "1:02:03", "Great."),
+            ]
+        )
+        transcript = parse_transcript(content)
+        assert [(s.speaker, s.text, s.start_s) for s in transcript.segments] == [
+            ("Dana Lee", "Hi, two things: pricing and timing.", 12.0),
+            ("Sam Roy", "We have budget approved.", 19.0),
+            ("Dana Lee", "Great.", 3723.0),
+        ]
+
+    def test_label_on_its_own_line(self):
+        assert turns("Rep:\nHello.\nProspect:\nHi.\nRep:\nBye.\nProspect:\nBye.") == [
+            ("Rep", "Hello."), ("Prospect", "Hi."), ("Rep", "Bye."), ("Prospect", "Bye."),
+        ]
+
+    @pytest.mark.parametrize(
+        "name", ["Élodie", "Прия", "प्रिया", "O\u2019Brien", "Dana Lee (Rep)", "R&D"]
+    )
+    def test_speaker_names_in_any_script(self, name):
+        assert turns(f"Rep: Who is on?\n{name}: We are.\nDana: Same.\n")[1] == (
+            name, "We are.",
+        )
+
+    def test_numeric_cue_is_speech(self):
+        content = (
+            "1\n00:00:01,000 --> 00:00:03,000\nRep: How many seats?\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\n500\n\n"
+            "3\n00:00:05,000 --> 00:00:06,000\nRep: Thanks.\n"
+        )
+        expected = ["How many seats?", "500", "Thanks."]
+        assert [text for _, text in turns(content)] == expected
+        # Without blank lines between cues, and with too many of them.
+        assert [text for _, text in turns(content.replace("\n\n", "\n"))] == expected
+        assert [text for _, text in turns(content.replace("\n", "\n\n"))] == expected
+
+    def test_blank_line_inside_a_cue(self):
+        assert turns(
+            "WEBVTT\nKind: captions\n\nNOTE not speech\nat all\n\n"
+            "intro\n00:01.000 --> 00:02.000\nWe have\n\nbudget approved.\n\n"
+            "STYLE\n::cue {}\n\n00:03.000 --> 00:04.000 align:start\nGreat.\n"
+        ) == [("unknown", "We have budget approved."), ("unknown", "Great.")]
+
+    def test_whisper_console_output(self):
+        transcript = parse_transcript(
+            "[00:00:00.000 --> 00:00:02.500]   Is there budget?\n"
+            "[00:00:02.500 --> 00:00:04.000]   Yes, approved.\n"
+        )
+        assert [s.text for s in transcript.segments] == [
+            "Is there budget?", "Yes, approved.",
+        ]
+        assert transcript.duration_s == 4.0
 
 
 class TestEncodings:
