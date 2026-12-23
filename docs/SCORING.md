@@ -84,43 +84,80 @@ The cap exists so risk flags cannot drive an otherwise-strong call to zero.
 | Cold | < 48 |
 | Disqualified | — set only by explicit rejection |
 
-**`DISQUALIFIED` is not a score threshold.** It is applied only when the prospect
-actually rejected the offering (outcome `not_interested` / `not_a_fit`, or a
-need/competitor objection at severity ≥ 0.85). A call that simply produced few
-signals is a *cold* lead, not a dead one. Collapsing the two would make "show me
-disqualified leads" return every thin transcript.
+**`DISQUALIFIED` is not a score threshold.** It is applied only when the deal was
+actually turned down (outcome `not_interested` / `not_a_fit`, or a
+need/competitor objection at severity ≥ 0.85 that the prospect did not get past,
+see below). A call that simply produced few signals is a *cold* lead, not a dead
+one. Collapsing the two would make "show me disqualified leads" return every
+thin transcript.
+
+A rejection outranks every positive outcome and overrides the arithmetic, so one
+matched phrase can decide the whole call. The rules below decide which phrases
+get to. They lean one way: wrongly keeping a rejection costs a second look,
+wrongly dropping one hides a "no", so anything unclear still disqualifies.
+
+### A rejection exchanged with another vendor is not a rejection
+
+*"The other vendor said we're not a fit for them, which is why I'm talking to
+you"* describes a competitor. Two shapes are recognised, both within one clause:
+
+| Shape | Example | Limits |
+|---|---|---|
+| A vendor turned the prospect down | "the other vendor told us we're not a fit" | Only "**we're** not a fit": "our IT provider said **it's** not a fit" is advice about your product. |
+| The prospect turned a vendor down | "we told the incumbent we're not interested in renewing" | Must name something of that vendor's: renewing, *their* offer, working with *them*. "Not interested in switching" is a rejection of you. |
+
+"Vendor" means vendor, supplier, provider, incumbent or competitor. A boss, a
+team or a colleague speaks for the prospect, so those still disqualify, and so
+does any mention of the listener ("... and the same goes for you").
+
+The rule is narrow on purpose and misses real cases: vendors known only by name
+("Datadog said we're not a fit"), "the other vendor **we looked at** said ...",
+"we told the incumbent we're not interested" with nothing after it.
 
 ### A rejection the prospect reverses is not a rejection
 
-A rejection outranks every positive outcome and overrides the arithmetic, so
-historically one matched phrase decided the whole call. *"The other vendor said
-we're not a fit for them, which is why I'm talking to you"* disqualified a call
-scoring 72.4, above the hot threshold, in which the prospect then booked a
-demo.
-
-The rule now is that **the prospect's final word wins**. A rejection is
-superseded when, *later* in the call, the prospect agrees a concrete meeting.
-All three conditions matter, and each one blocks a way a real rejection could
-otherwise slip through:
+The rule is that **the prospect's final word wins**, read strictly. Contacting
+someone who refused costs more than a missed meeting, so a rejection is
+superseded only when all of these hold:
 
 | Condition | Why it is required |
 |---|---|
-| The booking comes **after** the last rejection | Booking and then rejecting is a cancelled deal and still disqualifies. Ordering is by segment, then by position within it. |
-| The **prospect** agreed it | A rep cannot book a meeting on the prospect's behalf. Undiarised calls, where nobody can tell who spoke, keep the old precedence. |
-| It is a **concrete** booking (lexicon weight ≥ 0.85) | `meeting_booked` also contains polite agreement such as "that works" and "works for me", which a prospect says just as easily when agreeing to be taken off a list. The phrases at or above the threshold name a day, a slot or a calendar. |
+| The agreement comes **after** the rejection | Booking and then rejecting is a cancelled deal. Ordering is by segment, then by position within it. |
+| It is by the **same prospect** | A colleague saying "Tuesday works for me though" does not speak for them. A speaker whose role is unknown cannot be shown to have changed their mind, so undiarised calls keep the rejection. |
+| It **names a day**: "Tuesday works" | Not "that works", "schedule a demo" (with whom?), "put it in the calendar" or "send me something". "Does Tuesday work?" is a question, not an agreement. |
+| It **is** an agreement | The phrase must open its clause. "I don't think Tuesday works", "I'll see if Tuesday works" and "I told Gong Tuesday works" do not. |
+| Nobody **opted out** | "Take me off your list", "stop calling", "don't call" and the like are final whatever follows, including when the rep confirms them. "Tuesday works" may be the removal date. |
 
-`next_step` signals deliberately do not count: they include "send me something",
-the classic brush-off.
+**A rejection in the rep's words** can be two things. If the rep is deciding
+("you're not a fit for our enterprise plan", "that's too small for us"), it is
+the seller's call and the prospect cannot reverse it, even by agreeing a day;
+that includes a rep who declines one plan and then sells another. If the rep is
+relaying the prospect ("I know you said you're not interested, but ...", "so
+we're not a fit?") or supposing ("if you're under fifty seats ..."), any
+prospect agreeing a day afterwards reverses it. An ambiguous "it's not a fit" is
+read as relaying: the prospect did go on to agree a day.
 
-An override is never silent. `outcome.superseded_rejection` carries the
-rejection that was overridden, and the analysis adds a warning quoting it so a
-reviewer can listen to that part of the call.
+**Objections follow the same rule.** "We don't see the value and we already have
+a tool" disqualifies by itself, with or without "not interested" in front of it.
+Once the same prospect agrees a day, an objection they raised before that no
+longer does; one raised after it still does. The objection stays on the analysis
+and its penalty still applies either way.
 
-What this does **not** fix: a standalone third-party rejection with nothing
-else in the call is still disqualified, because without a later commitment
-there is nothing to weigh it against. Telling *"my boss wasn't interested"*
-apart from *"I'm not interested"* needs subject attribution, which is tracked
-separately.
+**"No, thank you" straight after agreeing a day** ("Anything else?") declines
+the extra, not the meeting, so it is not counted as a rejection at all. Two turns
+later, or from anyone else, it is.
+
+Known limits, all of which leave the call disqualified: "Tuesday at ten works",
+"next week works", "let's do Tuesday" and "Monday or Tuesday works" are not
+recognised, and of the question forms only Tuesday and Thursday exist in the
+lexicon at all (as ordinary booking phrases). In the other direction, agreeing a
+day and then withdrawing it ("actually, Tuesday doesn't work") is only noticed
+if the prospect rejects the offering again.
+
+An override is never silent. `outcome.superseded_rejection` carries the most
+serious rejection that was overridden, in the prospect's own words if they said
+one, `outcome.evidence` includes the agreement that overrode it, and a warning
+quotes the rejection, says who said it and names the outcome recorded instead.
 
 ## Confidence
 

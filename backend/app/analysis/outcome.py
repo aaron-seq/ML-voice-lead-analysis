@@ -7,11 +7,29 @@ their next call.
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
-from itertools import pairwise
+from itertools import groupby, pairwise
+from typing import NamedTuple
 
-from app.analysis.lexicons import OUTCOME_PHRASES, STOPWORDS
-from app.analysis.text import PhraseMatcher, is_question, tokenize, truncate_quote
+from app.analysis.lexicons import (
+    LISTENER_TOKENS,
+    NEGATORS,
+    OPT_OUT_PHRASES,
+    OUTCOME_PHRASES,
+    RELAY_CUES,
+    SLOT_AGREEMENT_PHRASES,
+    SLOT_LEAD_INS,
+    STOPWORDS,
+    VENDOR_NOUNS,
+)
+from app.analysis.text import (
+    PhraseMatch,
+    PhraseMatcher,
+    is_question,
+    tokenize,
+    truncate_quote,
+)
 from app.domain.models import (
     ActionPriority,
     CallOutcome,
@@ -29,6 +47,7 @@ from app.domain.models import (
     SpeakerRole,
     TalkMetrics,
     Transcript,
+    TranscriptSegment,
 )
 
 _OUTCOME_MATCHER = PhraseMatcher([
@@ -36,6 +55,8 @@ _OUTCOME_MATCHER = PhraseMatcher([
     for label, entries in OUTCOME_PHRASES.items()
     for phrase, weight in entries
 ])
+
+_OPT_OUT_MATCHER = PhraseMatcher([(phrase, 1.0, None) for phrase in OPT_OUT_PHRASES])
 
 # Rejections are decisive regardless of anything else agreed on the call, so
 # they outrank the positive outcomes when both fire.
@@ -85,28 +106,236 @@ _SCHEDULE_OBJECTS: frozenset[str] = frozenset({
 _OBJECT_LOOKAHEAD = 3
 
 
-# A rejection followed later in the call by the prospect agreeing a concrete
-# meeting is a rejection they reversed -- or one that was never about us. Issue
-# #40: "The other vendor said we're not a fit for them, which is why I'm talking
-# to you" disqualified a call scoring 72.4, above the hot threshold, in which
-# the prospect went on to book a demo.
-#
-# So the prospect's final word wins, but only a *concrete* commitment counts as
-# one. The meeting_booked lexicon also holds polite agreement ("that works",
-# "works for me", "let's do that") which a prospect says just as readily while
-# agreeing to be taken off a list. Lexicon weights are documented as how
-# diagnostic a phrase is, so this threshold reads them literally: the phrases
-# at or above it name a day, a slot or a calendar ("tuesday works", "does
-# thursday work", "put it in the calendar"); everything below is agreement.
-_SUPERSEDING_BOOKING_WEIGHT = 0.85
+# Where one statement ends and the next begins: punctuation, or a connective
+# that starts a new thought. Zero-width, so each clause keeps its punctuation.
+_CLAUSE_BREAK = re.compile(
+    r"(?<=[.!?,;:\u2026\u2014\u2013])|(?<=\s-\s)"
+    r"|(?=\b(?:which|so|because|but|that's why)\b)",
+    re.IGNORECASE,
+)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])")
 
 
-def _rejection_targets_a_schedule(tokens: list[str], end: int) -> bool:
+class _Clause(NamedTuple):
+    """The clause a phrase was matched in, as tokens around the match."""
+
+    before: list[str]
+    after: list[str]
+    following: list[str]
+    is_question: bool
+
+
+def _clause_of(
+    text: str, match: PhraseMatch, breaks: re.Pattern[str] = _CLAUSE_BREAK
+) -> _Clause:
+    parts = breaks.split(text)
+    clauses = [tokenize(part) for part in parts]
+    start = 0
+    for i, tokens in enumerate(clauses):
+        if match.start < start + len(tokens):
+            return _Clause(
+                before=tokens[:match.start - start],
+                after=tokens[match.end - start:],
+                following=next(filter(None, clauses[i + 1:]), []),
+                is_question=parts[i].endswith("?"),
+            )
+        start += len(tokens)
+    raise ValueError(f"{match.phrase!r} was not matched in this text")
+
+
+def _rejection_targets_a_schedule(text: str, match: PhraseMatch) -> bool:
     """Whether a rejection phrase is aimed at a date rather than the offering."""
-    return any(
-        token in _SCHEDULE_OBJECTS
-        for token in tokens[end:end + _OBJECT_LOOKAHEAD]
+    # Within the clause: in "we're not interested. Don't schedule a demo" the
+    # schedule belongs to the next statement.
+    after = _clause_of(text, match).after
+    return not _SCHEDULE_OBJECTS.isdisjoint(after[:_OBJECT_LOOKAHEAD])
+
+
+# Issue #40: "the other vendor said we're not a fit" and "we told the incumbent
+# we're not interested in renewing" are the prospect describing a competitor,
+# and are if anything buying signals. Swallowing a genuine rejection is worse
+# than letting a false one through, so only these two shapes are recognised,
+# and the words must be adjacent: "our current vendor is fine, we're not
+# interested" and "our vendor management team said ..." are real rejections.
+_VENDOR = rf"(?:{'|'.join(VENDOR_NOUNS)})"
+_HEDGE = r"(?: (?:just|really|probably|simply))?"
+
+# A vendor turned the prospect down. Only "we": "our IT provider said it's not
+# a fit" is advice about the caller's product.
+_VENDOR_SAID_WE_ARE = re.compile(
+    rf"\b{_VENDOR}s?(?: (?:has|have|had|just|already|also|actually))*"
+    r" (?:said|says|told|tells|decided|felt|thought|thinks)(?: us| me)?(?: that)?"
+    rf" (?:were|we are|we were|im|i am|i was){_HEDGE}$"
+)
+# "Not a fit for them" is that vendor's verdict; "not a fit for this kind of
+# tool" is a reason not to buy ours either.
+_FOR_SOMETHING_ELSE = re.compile(r"^for (?!(?:\w+ ){0,2}(?:them|they|their|theirs)\b)")
+
+# The prospect turned a vendor down. The object must belong to that vendor:
+# "we told the incumbent we're not interested in switching" is a rejection of
+# us, and so may be one with no object at all. A bare "the vendor" can be us too,
+# when one prospect says it to another.
+_TOLD_VENDOR = re.compile(
+    r"\b(?:told|tell|informed|notified) (?!the (?:vendor|supplier|provider)\b)"
+    rf"(?:the|our|that) (?:\w+ ){{0,2}}{_VENDOR}"
+    rf"(?: that)? (?:were|we are|im|i am|theyre|they are){_HEDGE}$"
+)
+_VENDORS_OWN = re.compile(
+    r"^(?:for (?:us|them)"
+    r"|in (?:an? )?(?:renew\w*|extending|extension|staying|continuing|their|them"
+    r"|(?:working|going|moving forward) with them))\b"
+)
+
+# "... in their tool or anyone else's" includes the caller without naming them.
+_ANYONE = frozenset({"anyone", "anybody", "anything", "else", "elses"})
+
+
+def _is_between_prospect_and_vendor(text: str, match: PhraseMatch) -> bool:
+    """Whether a rejection was exchanged with another vendor, not the caller."""
+    clause = _clause_of(text, match)
+    said = {*clause.before, *clause.after}
+    # "... in renewing, and the same goes for you" extends it to the caller.
+    if (
+        {"and", "or", "nor", "neither"} & set(clause.following[:1])
+        or {"same", "goes"} & set(clause.following)
+    ):
+        said.update(clause.following)
+    # "Like I told the other vendor, ..." repeats it to the caller.
+    if said & (LISTENER_TOKENS | _ANYONE) or {"like", "as"} & set(clause.before):
+        return False
+
+    before, after = " ".join(clause.before), " ".join(clause.after)
+    if _VENDOR_SAID_WE_ARE.search(before):
+        # A vendor saying "we're not interested" is speaking for the prospect.
+        return (
+            match.key == CallOutcomeLabel.NOT_A_FIT.value
+            and not _FOR_SOMETHING_ELSE.match(after)
+        )
+    return bool(_TOLD_VENDOR.search(before) and _VENDORS_OWN.match(after))
+
+
+# Where something was said: (segment index, token offset), so that two phrases
+# within one utterance are still ordered correctly.
+Position = tuple[int, int]
+
+
+def slot_agreements(transcript: Transcript) -> dict[str, Position]:
+    """Where each prospect last agreed to a named day, keyed by speaker.
+
+    A prospect who says no and then agrees a day has changed their mind, so
+    this is what can take a rejection back. The cost of getting it wrong is
+    contacting someone who refused, hence the narrow reading: anything unclear
+    is not an agreement, and the rejection stands.
+    """
+    if any(
+        # tokenize() does not fold a curly apostrophe, and "don't call" is not
+        # one to miss because of how the transcript was exported.
+        _OPT_OUT_MATCHER.find(tokenize(seg.text.replace("\u2019", "'")))
+        for seg in transcript.segments
+    ):
+        # An opt-out is final. "Tuesday works" may even be the removal date.
+        return {}
+    return {
+        seg.speaker.lower(): (seg.index, match.start)
+        for seg in transcript.segments
+        if seg.role is SpeakerRole.PROSPECT
+        for match in _OUTCOME_MATCHER.find(tokenize(seg.text))
+        if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(seg.text, match)
+    }
+
+
+def _is_agreement(text: str, match: PhraseMatch) -> bool:
+    """Whether "Tuesday works" is the statement itself.
+
+    It has to open its clause, which rules out "I don't think Tuesday works",
+    "I'll see if Tuesday works" and "I told Gong Tuesday works" without a list
+    of every way to say something other than yes.
+    """
+    clause = _clause_of(text, match)
+    if clause.is_question or not SLOT_LEAD_INS.issuperset(clause.before):
+        return False
+    if (NEGATORS | {"if", "unless"}) & set(clause.after):
+        return False
+    # "Tuesday works for Gong" is somebody else's meeting.
+    return clause.after[:1] != ["for"] or clause.after[1:2] in (
+        ["me"], ["us"], ["my"], ["our"]
     )
+
+
+# The seller judging the prospect: "you're", "we're" or "your team is" not a fit.
+# "It's not a fit" is left out, because a rep says that just as readily when
+# repeating what the prospect told them.
+_SELLER_VERDICT = re.compile(
+    rf"\b(?:youre|you(?: guys| folks)? are|were|we are|your (?:\w+ ){{1,3}}(?:is|are))"
+    rf"{_HEDGE}$"
+)
+_FOR_THE_SELLER = re.compile(r"\b(?:for|fit) (?:us|our)\b")
+# Lead-ins that contain a relay cue but introduce the rep's own view.
+_OWN_VIEW = re.compile(r"\b(?:i (?:think|feel)|(?:with|tell|to) you)\b")
+
+
+def _is_seller_declining(text: str, match: PhraseMatch) -> bool:
+    """Whether the rep turned the prospect down, as opposed to relaying a "no".
+
+    Only the fit phrases qualify: "not interested" from a rep is the prospect's
+    position ("so you're not interested?"). Only a plain verdict counts, since
+    the prospect goes on to agree a day, which is what follows a rep relaying a
+    rejection far more often than a rep closing the deal.
+    """
+    if match.key != CallOutcomeLabel.NOT_A_FIT.value:
+        return False
+    sentence = _clause_of(text, match, _SENTENCE_BREAK)
+    if sentence.is_question or "if" in sentence.before:
+        return False
+
+    clause = _clause_of(text, match)
+    before = " ".join(clause.before)
+    verdict = _SELLER_VERDICT.search(before)
+    if verdict and verdict[0].startswith("were") and "we're" not in text.lower():
+        # tokenize() folds "we're" into "were": "some teams were not a fit".
+        verdict = None
+    judged = " ".join([*tokenize(match.phrase), *clause.after])
+    if verdict is None and not _FOR_THE_SELLER.search(judged):
+        return False
+    lead_in = before[:verdict.start()] if verdict else before
+    return (RELAY_CUES | NEGATORS).isdisjoint(_OWN_VIEW.sub("", lead_in).split())
+
+
+def _is_taken_back(
+    seg: TranscriptSegment, match: PhraseMatch, agreements: dict[str, Position]
+) -> bool:
+    """Whether a rejection was reversed later in the call by whoever holds it."""
+    agreed: Position | None = None
+    if seg.role is SpeakerRole.PROSPECT:
+        agreed = agreements.get(seg.speaker.lower())
+    elif seg.role is SpeakerRole.REP and not _is_seller_declining(seg.text, match):
+        # Relayed on behalf of a prospect. Their own words, if they said it
+        # themselves, are checked separately.
+        agreed = max(agreements.values(), default=None)
+    return agreed is not None and agreed > (seg.index, match.start)
+
+
+def _is_polite_close(
+    transcript: Transcript,
+    seg: TranscriptSegment,
+    match: PhraseMatch,
+    agreements: dict[str, Position],
+) -> bool:
+    """Whether "no, thank you" only declines something extra after a booking.
+
+    "Tuesday works." / "Anything else?" / "No, thank you." ends a good call. It
+    has to come in the turn the speaker agreed the day in, or their next one;
+    any later and it may well be answering "shall I still book it?".
+    """
+    speaker = seg.speaker.lower()
+    agreed = agreements.get(speaker)
+    if match.phrase != "no thank you" or agreed is None:
+        return False
+    if agreed > (seg.index, match.start):
+        return False
+    since = transcript.segments[agreed[0]:seg.index + 1]
+    turns = [name for name, _ in groupby(s.speaker.lower() for s in since)]
+    return turns.count(speaker) <= 2
 
 
 def classify_outcome(transcript: Transcript) -> CallOutcome:
@@ -119,10 +348,11 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     scores: dict[str, float] = defaultdict(float)
     evidence: dict[str, list[Evidence]] = defaultdict(list)
 
-    # Positions as (segment index, token offset), so two matches within one
-    # utterance are still ordered correctly.
-    last_rejection: tuple[tuple[int, int], Evidence] | None = None
-    last_prospect_booking: tuple[int, int] | None = None
+    agreements = slot_agreements(transcript)
+    said_at: dict[Position, Evidence] = {}
+    # (in the prospect's own words, phrase weight, evidence)
+    taken_back: list[tuple[bool, float, Evidence]] = []
+    rejection_stands = False
 
     for seg in segments:
         tokens = tokenize(seg.text)
@@ -130,12 +360,14 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
 
-            # A rejection aimed at a date is not a rejection of the offering,
-            # and a rejection outranks every positive outcome, so letting one
-            # through costs the whole call's classification.
-            if (
-                CallOutcomeLabel(label) in REJECTION_OUTCOMES
-                and _rejection_targets_a_schedule(tokens, match.end)
+            # A rejection aimed at a date, at another vendor or at "anything
+            # else?" is not a rejection of the offering, and a rejection
+            # outranks every positive outcome, so letting one through costs the
+            # whole call's classification.
+            if CallOutcomeLabel(label) in REJECTION_OUTCOMES and (
+                _rejection_targets_a_schedule(seg.text, match)
+                or _is_between_prospect_and_vendor(seg.text, match)
+                or _is_polite_close(transcript, seg, match, agreements)
             ):
                 continue
 
@@ -155,21 +387,15 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
                 matched_phrase=match.phrase,
             )
             evidence[label].append(found)
+            said_at[seg.index, match.start] = found
 
-            # max() rather than last-assigned, so correctness does not depend
-            # on the matcher returning matches in token order.
-            position = (seg.index, match.start)
             if CallOutcomeLabel(label) in REJECTION_OUTCOMES:
-                if last_rejection is None or position > last_rejection[0]:
-                    last_rejection = (position, found)
-            elif (
-                label == CallOutcomeLabel.MEETING_BOOKED.value
-                and seg.role is SpeakerRole.PROSPECT
-                # The raw lexicon weight, before the closing boost: the
-                # question is how concrete the phrase is, not where it fell.
-                and match.weight >= _SUPERSEDING_BOOKING_WEIGHT
-            ):
-                last_prospect_booking = max(position, last_prospect_booking or position)
+                if _is_taken_back(seg, match, agreements):
+                    taken_back.append(
+                        (seg.role is SpeakerRole.PROSPECT, match.weight, found)
+                    )
+                else:
+                    rejection_stands = True
 
     if not scores:
         return CallOutcome(label=CallOutcomeLabel.NO_CLEAR_OUTCOME, confidence=0.35)
@@ -179,22 +405,26 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
 
     best = max(scores, key=rank)
     superseded: Evidence | None = None
-    if (
-        CallOutcomeLabel(best) in REJECTION_OUTCOMES
-        and last_rejection is not None
-        and last_prospect_booking is not None
-        and last_prospect_booking > last_rejection[0]
-    ):
-        # Drop every rejection, not just the winning one: a NOT_A_FIT
-        # superseded by a booking must not hand the call to a NOT_INTERESTED
-        # voiced even earlier.
-        survivors = [
-            label for label in scores
-            if CallOutcomeLabel(label) not in REJECTION_OUTCOMES
+    agreement: Evidence | None = None
+    if taken_back and not rejection_stands:
+        # Every rejection was reversed, so none may decide the call. What is
+        # left always includes the booking that reversed them.
+        best = max(
+            (key for key in scores if CallOutcomeLabel(key) not in REJECTION_OUTCOMES),
+            key=rank,
+        )
+        # Quote the prospect over the rep, then the plainest refusal: a closing
+        # "no thank you" must not hide the "not interested" before it.
+        superseded = max(taken_back, key=lambda item: item[:2])[2]
+        agreement = said_at[
+            agreements.get(superseded.speaker.lower(), max(agreements.values()))
         ]
-        if survivors:
-            best = max(survivors, key=rank)
-            superseded = last_rejection[1]
+
+    shown = evidence[best][:3]
+    if agreement is not None and agreement not in shown:
+        # It is why the call is not a rejection, so show it even when the label
+        # is another one or earlier matches crowd it out.
+        shown = [*shown[:2], agreement]
 
     total = sum(scores.values())
     # Confidence blends share-of-evidence with absolute strength, so a single
@@ -205,7 +435,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     return CallOutcome(
         label=CallOutcomeLabel(best),
         confidence=round(confidence, 3),
-        evidence=evidence[best][:3],
+        evidence=shown,
         superseded_rejection=superseded,
     )
 
@@ -317,7 +547,8 @@ def recommend_actions(
         actions.append(NextAction(
             action="Mark the lead closed-lost and record the disqualification reason",
             priority=ActionPriority.P2,
-            rationale="The prospect explicitly rejected the offering on this call.",
+            # Either side may have: a seller can decline the deal too.
+            rationale="The deal was explicitly turned down on this call.",
             due_within_hours=72,
         ))
         return actions

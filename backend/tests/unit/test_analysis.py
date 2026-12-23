@@ -291,6 +291,30 @@ class TestOutcome:
         ))
         assert analysis.outcome.label is CallOutcomeLabel.NOT_INTERESTED
 
+    @pytest.mark.parametrize("closing", [
+        "Prospect: Tuesday works.\nRep: Anything else?\nProspect: No, thank you.\n",
+        "Prospect: Tuesday works. No, thank you, that's all.\n",
+    ])
+    def test_a_polite_no_after_booking_is_not_a_rejection(self, engine, closing):
+        analysis = analyse(engine, "Rep: Shall we say Tuesday?\n" + closing)
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("call", [
+        "Rep: Could I show you a demo?\nProspect: No, thank you.\n",
+        # Somebody else's booking, and a booking that is no longer the last word.
+        "Prospect A: Tuesday works.\nRep: And for you?\nProspect B: No, thank you.\n",
+        "Prospect: Tuesday works.\nRep: Great.\nProspect: Actually, hold on.\n"
+        "Rep: Shall I still book it?\nProspect: No, thank you.\n",
+        "Prospect: Tuesday works.\nRep: Anything else?\n"
+        "Prospect: No, thank you. We're not interested after all.\n",
+        "Prospect: I don't think Tuesday works.\nRep: Anything else?\n"
+        "Prospect: No, thank you.\n",
+    ])
+    def test_no_thank_you_is_otherwise_still_a_rejection(self, engine, call):
+        analysis = analyse(engine, "Rep: Thanks for the time.\n" + call)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
     def test_no_signal_yields_no_clear_outcome(self, engine):
         analysis = analyse(engine, (
             "Rep: The weather has been strange this week.\n"
@@ -331,6 +355,15 @@ class TestRejectionTargeting:
         ))
         assert analysis.outcome.label is not CallOutcomeLabel.NOT_A_FIT
 
+    @pytest.mark.parametrize("line", [
+        "We're not interested. Don't schedule a demo.",
+        "We're not interested, don't schedule a demo.",
+        "This is not a fit. Next week I'm away anyway.",
+    ])
+    def test_a_date_in_the_next_statement_does_not_excuse_a_rejection(self, engine, line):
+        analysis = analyse(engine, f"Rep: Shall we set up a demo?\nProspect: {line}\n")
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
     def test_a_genuine_fit_rejection_still_fires(self):
         """The guard must not swallow the case it was carved out of."""
         engine = AnalysisEngine()
@@ -346,6 +379,74 @@ class TestRejectionTargeting:
         """Guard against over-correcting into a system that never rejects."""
         analysis = analyse(engine, REJECTION_CALL)
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+
+class TestRejectionsExchangedWithAnotherVendor:
+    """Issue #40, the detection half: "they said we're not a fit" is not "we're
+    not a fit for you".
+
+    A guard that swallows a genuine rejection costs more than one that lets a
+    false one through, so the second list matters more than the first: every
+    entry has a third party in it and still rejects the caller.
+    """
+
+    @staticmethod
+    def band(engine, line: str) -> LeadBand:
+        text = f"Rep: Thanks for taking the call.\nProspect: {line}\n"
+        return analyse(engine, text).lead_score.band
+
+    @pytest.mark.parametrize("line", [
+        "The other vendor said we're not a fit for them.",
+        "The other vendor said we're not a fit for them, which is why I'm talking to you.",
+        "The other vendor said we're not a fit for them so I called you.",
+        "The other vendor said we're not a fit, and that's why I'm calling you.",
+        "Our current provider told us that we were not a fit for their new plan.",
+        "Two suppliers have already told us we're just not a fit.",
+        "We told the incumbent we're not interested in renewing.",
+        "I told our current provider we're not interested in a renewal.",
+        "We told the other vendor that we're not interested in their offer.",
+        "We told the other vendor they're not a fit for us.",
+    ])
+    def test_a_rejection_between_the_prospect_and_a_vendor_is_not_ours(
+        self, engine, line
+    ):
+        assert self.band(engine, line) is not LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("line", [
+        "My boss said we're not interested.",
+        "We told them we're not interested in your product.",
+        "I told your colleague we're not interested.",
+        "The team decided it's not a fit.",
+        "Our current vendor is fine, we're not interested.",
+        "Our current vendor is fine we're not interested.",
+        "The other vendor is cheaper so you're not a fit.",
+        # Agreeing with, or repeating, what was said to a vendor.
+        "Like I told the other vendor, we're not interested.",
+        "Like I told the other vendor we're not interested in their stuff.",
+        "I already told the other vendor. We're not interested.",
+        "We tell every vendor we're not interested in their pitch.",
+        "I already told the vendor we're not interested in their tool.",
+        # The vendor is speaking about the caller, or advising the prospect.
+        "Our current vendor said you're not a fit.",
+        "Our IT provider said it's not a fit.",
+        "Our vendor management team said we're not a fit.",
+        "Our provider already said we're not interested.",
+        "The other vendor said we're not a fit for this kind of tool.",
+        # What was refused is leaving the vendor, not staying with it.
+        "We told the incumbent we're not interested in switching.",
+        "We told the incumbent we're not interested in looking at alternatives.",
+        "We told the other vendor we're not interested, we're happy as we are.",
+        # The rejection is extended to the caller.
+        "We told the incumbent we're not interested in renewing, and the same goes for you.",
+        "We told the incumbent we're not interested in renewing. Same goes for you.",
+        "We told the incumbent we're not interested in renewing. Goes for you as well.",
+        "We told the other vendor we're not interested in their tool or yours.",
+        "We told the other vendor we're not interested in their tool or anyone else's.",
+    ])
+    def test_a_third_party_in_the_sentence_does_not_excuse_a_rejection(
+        self, engine, line
+    ):
+        assert self.band(engine, line) is LeadBand.DISQUALIFIED
 
 
 class TestNextActions:
@@ -433,6 +534,12 @@ class TestLexiconHygiene:
         for entries in lexicons.SIGNAL_PHRASES.values():
             for phrase, weight in entries:
                 assert 0.0 < weight <= 1.0, phrase
+
+    def test_slot_agreements_are_meeting_phrases(self):
+        """They are found through the outcome lexicon, so an entry missing from
+        it would silently never match."""
+        booked = {phrase for phrase, _ in lexicons.OUTCOME_PHRASES["meeting_booked"]}
+        assert booked >= lexicons.SLOT_AGREEMENT_PHRASES
 
     def test_every_objection_category_has_a_playbook(self):
         assert set(lexicons.OBJECTION_PHRASES) <= set(lexicons.OBJECTION_PLAYBOOK)
@@ -562,13 +669,12 @@ class TestSupersededRejection:
         to see that it was made and on which words."""
         analysis = analyse(engine, (
             "Rep: Thanks for taking the call.\n"
-            "Prospect: The other vendor said we're not a fit for them.\n"
-            + self.STRONG_TAIL
+            "Prospect: Honestly, we're not interested.\n" + self.STRONG_TAIL
         ))
         superseded = analysis.outcome.superseded_rejection
         assert superseded is not None
-        assert superseded.matched_phrase == "not a fit"
-        assert any("not a fit" in w for w in analysis.metadata.warnings)
+        assert superseded.matched_phrase == "not interested"
+        assert any("not interested" in w for w in analysis.metadata.warnings)
 
     # -- Guards: each of these must stay a rejection. ------------------------
 
@@ -619,3 +725,269 @@ class TestSupersededRejection:
             "Tuesday works, send the invite.\n"
         ))
         assert analysis.outcome.superseded_rejection is None
+
+    OPENING = (
+        "Rep: Hi, how do you handle pipelines today?\n"
+        "Prospect: We're struggling with it. We have budget approved, I'm the "
+        "decision maker and need this by March.\n"
+    )
+
+    @pytest.mark.parametrize("closing", [
+        "Prospect: Tuesday works.",
+        "Prospect: Okay, fine. Next Tuesday works for me.",
+        "Prospect: No problem, Thursday works.",
+        "Prospect: Not Monday, but Friday works.",
+        "Prospect: I think Wednesday works, what time?",
+    ])
+    def test_naming_a_day_supersedes_the_same_prospects_rejection(self, engine, closing):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Could I show you one thing?\n" + closing + "\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.outcome.superseded_rejection is not None
+
+    @pytest.mark.parametrize("closing", [
+        # Refused, doubted, conditional or asked, but not agreed.
+        "Prospect: I don't think Tuesday works, no.",
+        "Prospect: Neither Thursday nor Friday works.",
+        "Prospect: I'm really not at all sure that next Tuesday works.",
+        "Prospect: I doubt Tuesday works.",
+        "Prospect: I'll have to see if Tuesday works.",
+        "Prospect: Tuesday works? I don't think so.",
+        "Prospect: Tuesday works for nobody here.",
+        "Prospect: Does Tuesday work?",
+        "Prospect: Do not put it in the calendar.",
+        "Prospect: Please don't send me another calendar invite.",
+        # Agreed, but with someone else.
+        "Prospect: We're about to schedule a demo with Gong.",
+        "Prospect: I told Gong Tuesday works.",
+        "Prospect: Tuesday works for a demo with Gong.",
+        "Prospect: They'll see you on the other side.",
+    ])
+    def test_anything_short_of_agreeing_a_day_keeps_the_rejection(self, engine, closing):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Would Tuesday help?\n" + closing + "\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    @pytest.mark.parametrize("opt_out", [
+        "Actually we're not interested, please take me off your list and don't "
+        "send me a calendar invite.",
+        "Please remove me from your list.",
+        "Stop calling.",
+        "Don't call again.",
+        "We're not interested. Take us off your list.",
+        "Not interested. Please do not contact us.",
+        "Not interested. Please don\u2019t call again.",
+    ])
+    def test_an_opt_out_is_never_superseded(self, engine, opt_out):
+        """Contacting someone who opted out costs far more than a missed
+        meeting, and "Tuesday works" may be the date of the removal."""
+        analysis = analyse(engine, (
+            self.OPENING + f"Prospect: {opt_out}\n"
+            "Rep: I can have that done by Tuesday.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    def test_a_rep_confirming_the_opt_out_also_blocks_it(self, engine):
+        analysis = analyse(engine, (
+            self.OPENING + "Prospect: We're not interested.\n"
+            "Rep: Understood, I'll take you off our list by Tuesday.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("rejection", [
+        "We're not interested. Take me off your list.",
+        "We're not interested.",
+    ])
+    def test_one_prospect_cannot_reverse_anothers_rejection(self, engine, rejection):
+        analysis = analyse(engine, (
+            "Rep: Thanks both for joining.\n"
+            f"Prospect A: Honestly, {rejection}\n"
+            "Prospect B: Tuesday works for me though.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    def test_a_rejection_by_an_unidentified_speaker_stands(self, engine):
+        """Nobody knows whose rejection it was, so nobody can be said to have
+        taken it back, and the warning must not call them the prospect."""
+        analysis = analyse(engine, (
+            "Rep: Thanks both for joining.\n"
+            "Morgan: We're not interested.\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert not any("The prospect said" in w for w in analysis.metadata.warnings)
+
+    @pytest.mark.parametrize("line", [
+        "Honestly, you're not a fit for our enterprise plan.",
+        "Looking at your numbers, you're just not a fit for us.",
+        "I'll be straight with you, we're not a fit for what you need.",
+        "I'm afraid your team is not a fit for the platform.",
+        "A ten seat deal is too small for us.",
+        "Unfortunately your use case doesn't fit our platform.",
+        "I have to tell you that I think you're not a fit for our plan.",
+        "You're not a fit for our enterprise plan. Does that make sense?",
+    ])
+    def test_a_prospect_cannot_reverse_the_seller_declining(self, engine, line):
+        analysis = analyse(engine, (
+            f"Prospect: We'd like to see it.\nRep: {line}\nProspect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.NOT_A_FIT
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    @pytest.mark.parametrize("line", [
+        "I know you said you're not interested, but could I show you one thing?",
+        "So you're not interested?",
+        "I hear that you're not interested right now.",
+        "You said we're not a fit, and I'd like to change your mind.",
+        "So we're not a fit?",
+        "I get that we're not a fit today.",
+        "Your colleagues think we're not a fit.",
+        "Plenty of customers were not a fit at first.",
+        "Okay, so it's not a fit right now.",
+        "If you're under fifty seats, you're not a fit for our enterprise plan.",
+        "That doesn't mean you're not a fit for our enterprise plan.",
+        "Last year you were not a fit, but we have changed the plans.",
+        "That slot doesn't fit my calendar, how about Tuesday?",
+        "Sorry, have I got the wrong department?",
+    ])
+    def test_a_rep_relaying_the_rejection_does_not_make_it_final(self, engine, line):
+        """These are the prospect's position, a condition or not a verdict at
+        all, so the prospect agreeing a day still takes them back."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\nProspect: We're not interested.\n"
+            f"Rep: {line}\nProspect: Okay, Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+
+    def test_the_warning_attributes_the_quote_to_whoever_said_it(self, engine):
+        analysis = analyse(engine, (
+            "Rep: I know you said you're not interested, but could I show you?\n"
+            "Prospect: Okay, Tuesday works.\n"
+        ))
+        assert analysis.outcome.superseded_rejection.role is SpeakerRole.REP
+        warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
+        assert warning.startswith('The rep said "not interested"')
+
+    def test_the_warning_names_the_outcome_the_call_actually_got(self, engine):
+        """A gatekeeper outranks a booking, so "scored on the meeting" was untrue
+        for a call that ended up as gatekeeper_only."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\n"
+            "Prospect: We're not interested. I'm not the right person anyway.\n"
+            "Rep: Could you point me to them on Tuesday?\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.GATEKEEPER_ONLY
+        warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
+        assert "gatekeeper only" in warning
+        assert "scored on the meeting" not in warning
+        assert any(e.matched_phrase == "tuesday works" for e in analysis.outcome.evidence)
+
+    def test_the_most_serious_rejection_is_the_one_quoted(self, engine):
+        """Quoting the last one let "no thank you" hide "not interested"."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\n"
+            "Prospect: We're not interested in this at all.\n"
+            "Rep: Can I send you a brochure?\nProspect: No thank you.\n"
+            "Rep: I know you said it's not a fit, but would ten minutes help?\n"
+            "Prospect: Oh, go on. Tuesday works.\n"
+        ))
+        superseded = analysis.outcome.superseded_rejection
+        assert superseded.matched_phrase == "not interested"
+        assert superseded.role is SpeakerRole.PROSPECT
+
+    def test_the_deciding_booking_is_always_in_the_evidence(self, engine):
+        analysis = analyse(engine, (
+            "Rep: I'd like to schedule a demo. I can send you an invite, a calendar "
+            "invite, whatever suits.\nProspect: We're not interested.\n"
+            "Rep: Shall I book it in anyway?\nProspect: Fine, Tuesday works.\n"
+        ))
+        evidence = analysis.outcome.evidence
+        assert len(evidence) == 3
+        assert evidence[-1].matched_phrase == "tuesday works"
+
+    def test_a_seller_declining_is_not_reported_as_the_prospect_rejecting(self, engine):
+        analysis = analyse(engine, (
+            "Prospect: We'd like to see it.\n"
+            "Rep: Honestly, you're not a fit for our enterprise plan.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        said = [*analysis.lead_score.rationale, analysis.next_actions[0].rationale]
+        assert not any("prospect" in line and "rejected" in line for line in said)
+
+
+class TestObjectionsSettledByABooking:
+    """A NEED or COMPETITOR objection at 0.85 or more disqualifies on its own,
+    so a rejection the prospect took back still ended DISQUALIFIED when the same
+    breath held an objection."""
+
+    OBJECTION = "we don't see the value and we already have a tool."
+
+    @pytest.mark.parametrize("opening", ["Honestly not interested, ", "Honestly, "])
+    def test_a_later_booking_stops_it_from_disqualifying(self, engine, opening):
+        """With or without a rejection phrase: the objection is what the
+        prospect got past in both."""
+        analysis = analyse(engine, (
+            f"Rep: Thanks for the time.\nProspect: {opening}{self.OBJECTION}\n"
+            "Rep: What if it paid for itself in a quarter?\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+        # Still reported, and still paid for in points.
+        categories = {o.category for o in analysis.objections}
+        assert categories >= {ObjectionCategory.NEED, ObjectionCategory.COMPETITOR}
+        assert RiskFlag.COMPETITOR_INCUMBENT in analysis.lead_score.risks
+
+    @pytest.mark.parametrize("line", [
+        "Prospect: Actually, we just signed with another vendor.",
+        "Prospect A: Tuesday works. Although honestly, we don't see the value.",
+    ])
+    def test_an_objection_after_the_booking_still_disqualifies(self, engine, line):
+        analysis = analyse(engine, (
+            "Rep: Shall we say Tuesday?\nProspect: Tuesday works.\n"
+            f"Rep: Great.\n{line}\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    def test_a_late_objection_counts_even_when_earlier_ones_fill_the_evidence(
+        self, engine
+    ):
+        """Reported evidence is the four strongest matches, so the objection
+        raised after the booking can be missing from it."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for the time.\n"
+            + "Prospect: We just signed with another vendor.\n" * 4
+            + "Rep: Would ten minutes help?\nProspect: Tuesday works.\n"
+            "Prospect: Though really we're happy with our current vendor.\n"
+        ))
+        competitor = next(
+            o for o in analysis.objections if o.category is ObjectionCategory.COMPETITOR
+        )
+        assert all("happy" not in e.quote for e in competitor.evidence)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("call", [
+        # Another prospect's agreement does not settle this one's objection.
+        "Prospect A: We don't see the value.\nProspect B: Tuesday works.\n",
+        "Prospect: We don't see the value.\nProspect: I don't think Tuesday works.\n",
+        "Prospect: We don't see the value. Take us off your list.\n"
+        "Prospect: Tuesday works.\n",
+        "Prospect: We don't see the value.\nRep: Tuesday works for me.\n",
+    ])
+    def test_what_cannot_reverse_a_rejection_cannot_settle_an_objection(
+        self, engine, call
+    ):
+        analysis = analyse(engine, "Rep: Thanks for the time.\n" + call)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED

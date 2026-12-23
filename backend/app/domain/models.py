@@ -33,7 +33,18 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # 1.2.0: a rejection the prospect later reverses by agreeing a concrete meeting
 # no longer disqualifies the call (issue #40). Calls with that pattern move from
 # DISQUALIFIED to their computed band; nothing else moves.
-ENGINE_VERSION = "1.2.0"
+#
+# 1.3.0: which rejections count, and which can be taken back (issue #40).
+# - A rejection exchanged with another vendor ("the other vendor said we're not
+#   a fit") no longer disqualifies the call.
+# - The 1.2.0 override is much narrower: only the same prospect agreeing a named
+#   day takes a rejection back, and nothing takes back an opt-out or the seller
+#   declining the deal.
+# - A need or competitor objection raised before that agreement still costs its
+#   penalty but no longer disqualifies by itself.
+# - "No, thank you" straight after agreeing a day is not a rejection, and "we're
+#   not interested. Don't schedule a demo" is one.
+ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
 # `CallAnalysis.dynamics` with a default is additive -- rows written under
@@ -341,9 +352,9 @@ class CallOutcome(DomainModel):
     evidence: list[Evidence] = Field(default_factory=list)
     superseded_rejection: Evidence | None = Field(
         None,
-        description="A rejection the prospect voiced and then reversed by "
-        "agreeing a concrete meeting later in the call. Set only when that "
-        "override decided the outcome, so a reviewer can check the call.",
+        description="A rejection the prospect reversed by agreeing a named day "
+        "later in the call. Set only when that override decided the outcome, so "
+        "a reviewer can check the call.",
     )
 
 

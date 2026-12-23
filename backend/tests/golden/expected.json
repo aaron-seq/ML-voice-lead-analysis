@@ -1,9 +1,64 @@
 {
   "cases": {
+    "backend/tests/golden/cases/day-agreed-then-no-thank-you.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 5.3
+    },
+    "backend/tests/golden/cases/day-agreed-then-signed-elsewhere.txt": {
+      "band": "disqualified",
+      "outcome": "meeting_booked",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/like-i-told-the-other-vendor.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/not-interested-dont-schedule.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/objection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/opt-out-then-day-agreed.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 59.5
+    },
     "backend/tests/golden/cases/rejection-after-booking.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
       "score": 2.2
+    },
+    "backend/tests/golden/cases/rejection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 10.3
+    },
+    "backend/tests/golden/cases/rejection-then-day-refused.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 17.1
+    },
+    "backend/tests/golden/cases/rep-relays-rejection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/second-prospect-agrees-a-day.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 8.9
+    },
+    "backend/tests/golden/cases/seller-declines-then-day-agreed.txt": {
+      "band": "disqualified",
+      "outcome": "not_a_fit",
+      "score": 10.3
     },
     "backend/tests/golden/cases/send-me-brush-off.txt": {
       "band": "disqualified",
@@ -19,6 +74,11 @@
       "band": "warm",
       "outcome": "meeting_booked",
       "score": 54.5
+    },
+    "backend/tests/golden/cases/vendor-declined-prospect.txt": {
+      "band": "cold",
+      "outcome": "no_clear_outcome",
+      "score": 2.8
     },
     "examples/transcripts/acme-pricing-pushback.txt": {
       "band": "warm",
@@ -51,5 +111,5 @@
       "score": 64.6
     }
   },
-  "engine_version": "1.2.0"
+  "engine_version": "1.3.0"
 }

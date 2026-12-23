@@ -98,12 +98,17 @@ def score_lead(
     talk: TalkMetrics,
     outcome_is_rejection: bool = False,
     dynamics: ConversationDynamics | None = None,
+    standing_objections: list[Objection] | None = None,
 ) -> LeadScore:
     """Compute the lead score with a full audit trail.
 
     ``dynamics`` is optional so a caller with only a transcript still gets a
     score; when it is present and timed, talk balance is measured in seconds
     rather than words.
+
+    ``standing_objections`` are the ones the prospect did not get past before
+    agreeing a day, and only those can disqualify. Defaults to all of them. The
+    penalties always use the full list.
     """
     by_type = {s.type: s for s in signals}
     dynamics = dynamics or ConversationDynamics()
@@ -136,7 +141,9 @@ def score_lead(
     score = max(0.0, min(100.0, positive - penalty_total))
 
     band = _band(score)
-    if outcome_is_rejection or _has_hard_disqualifier(objections):
+    if standing_objections is None:
+        standing_objections = objections
+    if outcome_is_rejection or _has_hard_disqualifier(standing_objections):
         band = LeadBand.DISQUALIFIED
 
     return LeadScore(
@@ -345,7 +352,7 @@ def _rationale(
     """Plain-English drivers, highest absolute impact first."""
     lines: list[str] = []
     if band is LeadBand.DISQUALIFIED:
-        lines.append("Disqualified: the prospect rejected the offering on this call.")
+        lines.append("Disqualified: the deal was turned down on this call.")
 
     ranked = sorted(components, key=lambda c: c.contribution, reverse=True)
     for component in ranked[:3]:

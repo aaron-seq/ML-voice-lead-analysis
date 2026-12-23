@@ -9,6 +9,7 @@ attribution is the main thing separating this from keyword counting.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 
 from app.analysis.lexicons import (
     NEGATION_WINDOW,
@@ -137,19 +138,30 @@ def detect_signals(transcript: Transcript) -> list[Signal]:
     return signals
 
 
-def detect_objections(transcript: Transcript) -> list[Objection]:
+def detect_objections(
+    transcript: Transcript, settled: Mapping[str, tuple[int, int]] | None = None
+) -> list[Objection]:
     """Extract prospect objections with playbook guidance.
 
     Also marks whether the rep visibly responded. An unaddressed objection is
     the single most actionable thing a call review can surface, so it is
     tracked explicitly rather than left for the reader to notice.
+
+    ``settled`` maps a speaker to a (segment, token) position; what they raised
+    before it is ignored. Filtering here rather than on the result matters: the
+    reported evidence is truncated to the strongest matches, so it cannot say
+    when an objection was last raised.
     """
+    settled = settled or {}
     hits: dict[ObjectionCategory, list[tuple[float, Evidence, int]]] = defaultdict(list)
 
     for seg in transcript.segments:
         role_weight = _OBJECTION_ROLE_WEIGHT[seg.role]
         tokens = tokenize(seg.text)
+        settled_at = settled.get(seg.speaker.lower(), (-1, -1))
         for match in _OBJECTION_MATCHER.find(tokens):
+            if (seg.index, match.start) < settled_at:
+                continue
             category: ObjectionCategory = match.key  # type: ignore[assignment]
             severity = match.weight * role_weight
             hits[category].append(

@@ -315,6 +315,54 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
     ],
 }
 
+# The only phrases that can take a rejection back: they name a day. The rest of
+# "meeting_booked" does not say that *this* prospect agreed to meet *us*: "see
+# you on", "schedule a demo" (with whom?), "put it in the calendar" (don't).
+# "Does tuesday work" is left out as well, being a question, not an agreement.
+SLOT_AGREEMENT_PHRASES: frozenset[str] = frozenset({
+    "monday works", "tuesday works", "wednesday works", "thursday works",
+    "friday works",
+})
+
+# Words that may come before the day without changing what was agreed.
+SLOT_LEAD_INS: frozenset[str] = frozenset({
+    "yes", "yeah", "yep", "ok", "okay", "sure", "fine", "alright", "great",
+    "perfect", "well", "actually", "honestly", "then", "and", "but", "so",
+    "oh", "next", "this", "i", "think", "guess",
+})
+
+# Words before "you're not a fit" that show the rep is repeating, supposing or
+# denying it rather than deciding it. Negators do the same.
+RELAY_CUES: frozenset[str] = frozenset({
+    "you", "said", "told", "mentioned", "hear", "heard", "hearing", "know",
+    "get", "understand", "understood", "think", "thinks", "feel", "feels",
+    "felt", "assume", "worried", "if", "whether", "unless",
+})
+
+# Asking not to be contacted, or the rep confirming it. Wider than the opt-outs
+# in "not_interested" because these never create a rejection; they only stop
+# one from being taken back.
+OPT_OUT_PHRASES: tuple[str, ...] = (
+    "remove me", "remove us", "remove you",
+    "take me off", "take us off", "take you off",
+    "off your list", "off our list", "off the list",
+    "stop calling", "stop contacting", "stop emailing",
+    "don't call", "do not call", "never call",
+    "don't contact", "do not contact", "unsubscribe", "opt out",
+    "leave me alone", "leave us alone", "lose my number",
+)
+
+# Someone else who sells to the prospect. Singular nouns that can only mean a
+# seller: "company", "team" and "consultant" may well speak for the prospect.
+VENDOR_NOUNS: tuple[str, ...] = (
+    "vendor", "supplier", "provider", "incumbent", "competitor",
+)
+
+# The person being spoken to, which from the prospect's side is the caller.
+LISTENER_TOKENS: frozenset[str] = frozenset({
+    "you", "your", "yours", "youre", "youve", "youll", "youd",
+})
+
 # --------------------------------------------------------------------------
 # Discourse helpers
 # --------------------------------------------------------------------------

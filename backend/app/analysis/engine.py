@@ -109,9 +109,10 @@ class AnalysisEngine:
             # reviewer will see it, quoting the words that were overridden.
             overridden = call_outcome.superseded_rejection
             warnings.append(
-                f'The prospect said "{overridden.matched_phrase}" but later '
-                "agreed a concrete meeting, so the call is scored on the meeting "
-                f'rather than disqualified. Worth a listen: "{overridden.quote}"'
+                f'The {overridden.role.value} said "{overridden.matched_phrase}", but '
+                "a day to meet was agreed later in the call, so the outcome is "
+                f"recorded as {call_outcome.label.value.replace('_', ' ')} instead of "
+                f'a rejection. Worth a listen: "{overridden.quote}"'
             )
 
         call_dynamics = dynamics_mod.analyse_dynamics(transcript)
@@ -124,6 +125,15 @@ class AnalysisEngine:
                 f"{call_dynamics.unavailable_reason}"
             )
 
+        # A prospect who objects and then agrees a day has got past the
+        # objection, exactly as with a rejection. It is still reported and still
+        # costs its penalty; it just no longer writes the lead off by itself.
+        agreements = outcome_mod.slot_agreements(transcript)
+        standing_objections = (
+            signals.detect_objections(transcript, settled=agreements)
+            if agreements else objections
+        )
+
         lead_score = scoring.score_lead(
             transcript=transcript,
             signals=detected_signals,
@@ -132,6 +142,7 @@ class AnalysisEngine:
             talk=talk,
             dynamics=call_dynamics,
             outcome_is_rejection=call_outcome.label in outcome_mod.REJECTION_OUTCOMES,
+            standing_objections=standing_objections,
         )
 
         summary = outcome_mod.summarise(
