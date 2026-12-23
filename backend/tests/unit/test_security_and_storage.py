@@ -135,6 +135,21 @@ class TestSettingsInvariants:
                 api_keys=[f"{VALID_KEY}:admin"],
             )
 
+    @pytest.mark.parametrize("env", [
+        {"ENVIRONMENT": "production", "STORAGE_BACKEND": "s3"},
+        {"ENVIRONMENT": "production", "CORS_ORIGINS": "*"},
+        {"API_KEYS": f'["{VALID_KEY}:admin"'},  # malformed JSON
+    ])
+    def test_a_configuration_error_shows_no_part_of_a_key(self, monkeypatch, env):
+        """pydantic quotes the rejected input, whose tail was the API key."""
+        for name, value in {"API_KEYS": f"{VALID_KEY}:admin", **env}.items():
+            monkeypatch.setenv(name, value)
+        with pytest.raises(ValueError) as exc:
+            Settings(_env_file=None)
+        message = str(exc.value)
+        fragments = {VALID_KEY[i:i + 6] for i in range(len(VALID_KEY) - 5)}
+        assert not [f for f in fragments if f in message]
+
     def test_no_signing_secret_is_declared(self):
         """A setting that nothing reads is fabricated functionality.
 
