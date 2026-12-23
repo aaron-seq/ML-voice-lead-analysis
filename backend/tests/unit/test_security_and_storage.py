@@ -238,6 +238,19 @@ class TestLocalBlobStore:
         with pytest.raises(StorageError):
             await store.put(key, b"x")
 
+    async def test_filesystem_error_text_is_logged_but_not_returned(
+        self, store, tmp_path, caplog
+    ):
+        """The message reaches API clients, and OSError text names server paths."""
+        await store.put("folder/blob", b"x")
+        for call in (store.put("folder", b"x"), store.get("folder"),
+                     store.delete("folder")):
+            caplog.clear()
+            with caplog.at_level("ERROR"), pytest.raises(StorageError) as exc:
+                await call
+            assert str(tmp_path) not in str(exc.value.to_dict())
+            assert str(tmp_path) in caplog.text
+
     async def test_health_reports_writability(self, store):
         ok, detail = await store.health()
         assert ok is True

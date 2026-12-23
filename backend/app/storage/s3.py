@@ -14,6 +14,7 @@ import logging
 import re
 
 from app.core.errors import NotFoundError, StorageError
+from app.storage.base import storage_failure
 
 logger = logging.getLogger(__name__)
 
@@ -26,27 +27,26 @@ class S3BlobStore:
     def __init__(self, bucket: str, prefix: str = "", region: str = "us-east-1") -> None:
         if not bucket:
             raise StorageError("S3_BUCKET must be set when STORAGE_BACKEND=s3")
-        self._bucket = bucket
-        self._prefix = prefix.rstrip("/") + "/" if prefix else ""
-        self._region = region
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
+        try:
             import boto3
             from botocore.config import Config
+        except ImportError as exc:
+            raise StorageError(
+                "STORAGE_BACKEND=s3 needs boto3: pip install -r requirements-s3.txt"
+            ) from exc
 
-            self._client = boto3.client(
-                "s3",
-                region_name=self._region,
-                config=Config(
-                    retries={"max_attempts": 3, "mode": "adaptive"},
-                    connect_timeout=5,
-                    read_timeout=30,
-                    max_pool_connections=25,
-                ),
-            )
-        return self._client
+        self._bucket = bucket
+        self._prefix = prefix.rstrip("/") + "/" if prefix else ""
+        self._client = boto3.client(
+            "s3",
+            region_name=region,
+            config=Config(
+                retries={"max_attempts": 3, "mode": "adaptive"},
+                connect_timeout=5,
+                read_timeout=30,
+                max_pool_connections=25,
+            ),
+        )
 
     def _full_key(self, key: str) -> str:
         if not _SAFE_KEY.match(key) or ".." in key:
@@ -54,8 +54,7 @@ class S3BlobStore:
         return f"{self._prefix}{key}"
 
     async def _call(self, method: str, **kwargs):
-        client = self._get_client()
-        func = functools.partial(getattr(client, method), **kwargs)
+        func = functools.partial(getattr(self._client, method), **kwargs)
         return await asyncio.to_thread(func)
 
     async def put(self, key: str, data: bytes, content_type: str = "text/plain") -> str:
@@ -70,7 +69,7 @@ class S3BlobStore:
                 ServerSideEncryption="AES256",
             )
         except Exception as exc:
-            raise StorageError(f"S3 write failed: {exc}", key=key) from exc
+            raise storage_failure("write", exc, key) from exc
         return f"s3://{self._bucket}/{full_key}"
 
     async def get(self, key: str) -> bytes:
@@ -81,31 +80,32 @@ class S3BlobStore:
         except Exception as exc:
             if _error_code(exc) in {"NoSuchKey", "404"}:
                 raise NotFoundError("Blob not found", key=key) from exc
-            raise StorageError(f"S3 read failed: {exc}", key=key) from exc
+            raise storage_failure("read", exc, key) from exc
 
     async def delete(self, key: str) -> None:
+        full_key = self._full_key(key)
         try:
-            await self._call(
-                "delete_object", Bucket=self._bucket, Key=self._full_key(key)
-            )
+            await self._call("delete_object", Bucket=self._bucket, Key=full_key)
         except Exception as exc:
-            raise StorageError(f"S3 delete failed: {exc}", key=key) from exc
+            raise storage_failure("delete", exc, key) from exc
 
     async def exists(self, key: str) -> bool:
+        full_key = self._full_key(key)
         try:
-            await self._call("head_object", Bucket=self._bucket, Key=self._full_key(key))
+            await self._call("head_object", Bucket=self._bucket, Key=full_key)
             return True
         except Exception as exc:
             if _error_code(exc) in {"NoSuchKey", "404", "NotFound"}:
                 return False
-            raise StorageError(f"S3 head failed: {exc}", key=key) from exc
+            raise storage_failure("lookup", exc, key) from exc
 
     async def health(self) -> tuple[bool, str]:
         try:
             await self._call("head_bucket", Bucket=self._bucket)
             return True, f"s3://{self._bucket}"
         except Exception as exc:
-            return False, f"s3 bucket unreachable: {exc}"
+            logger.error("S3 bucket %s is unreachable: %s", self._bucket, exc)
+            return False, "s3 bucket unreachable"
 
 
 def _error_code(exc: Exception) -> str:

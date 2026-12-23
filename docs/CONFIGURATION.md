@@ -35,7 +35,7 @@ PostgreSQL: `postgresql+asyncpg://user:pass@host:5432/callsense`
 
 | Variable | Default | Notes |
 |---|---|---|
-| `STORAGE_BACKEND` | `local` | `local` or `s3` |
+| `STORAGE_BACKEND` | `local` | `local`, or `s3` with `requirements-s3.txt` |
 | `STORAGE_LOCAL_PATH` | `<repo>/data/blobs` | |
 | `S3_BUCKET` | — | Required when backend is `s3` |
 | `S3_PREFIX` | `callsense/` | |

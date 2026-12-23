@@ -72,7 +72,8 @@ production database, introduce Alembic — see [OPERATIONS.md](OPERATIONS.md).
 ## Object storage
 
 Local filesystem by default. For multi-instance deployments use S3 so every
-instance sees the same transcripts:
+instance sees the same transcripts. The Docker image includes the client;
+otherwise `pip install -r requirements-s3.txt`.
 
 ```bash
 STORAGE_BACKEND=s3
@@ -81,7 +82,9 @@ AWS_REGION=us-east-1
 ```
 
 Credentials come from the instance role or the standard AWS chain. Do not put
-access keys in the environment if you can attach a role.
+access keys in the environment if you can attach a role. It needs
+`s3:ListBucket` on the bucket (the readiness check uses it) and `s3:GetObject`,
+`s3:PutObject` and `s3:DeleteObject` on its objects.
 
 ## Reverse proxy
 
