@@ -44,8 +44,9 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
   lose speech or swap the two sides.
 - Agreeing a day or sending an invite counts as a next step. Such calls were scored
   as if nothing had been agreed.
-- "Stop calling me" on its own ends a call as not interested, and "no, thank you" to
-  an invite is a refusal even after agreeing a day.
+- "Take us off your list", "do not contact us again", "no more calls" and similar
+  requests now end a call as not interested. Only "stop calling me" and "don't call
+  me again" did.
 - Speakers whose name holds a comma, quotes or a phone number, and two speakers in
   one subtitle cue, were merged with whoever spoke before.
 - Speech that ends in a time ("let's meet Tuesday 10:30") was dropped from files with
