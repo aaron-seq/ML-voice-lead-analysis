@@ -25,6 +25,7 @@ from app.domain.models import (
     RiskFlag,
     SignalType,
     SpeakerRole,
+    Transcript,
 )
 from tests.conftest import OBJECTION_CALL, QUALIFIED_CALL, REJECTION_CALL, SHORT_CALL
 
@@ -148,6 +149,70 @@ class TestRoleInference:
             "We talked about pricing. It went well. They seemed interested."
         ))
         assert all(s.role is SpeakerRole.UNKNOWN for s in transcript.segments)
+
+
+def _labelled(*labels: str) -> Transcript:
+    """One equal-length line per speaker label."""
+    return parse_transcript(json.dumps({
+        "segments": [
+            {"speaker": label, "text": "one two three four five six"}
+            for label in labels
+        ],
+    }))
+
+
+class TestExplicitLabels:
+    """A label states a side in whole words. Matching substrings read "lead"
+    in Leadbetter and "rep" in Prep Cook, and with the last match winning,
+    both people on a call could come out on the same side."""
+
+    @staticmethod
+    def role_of(label: str) -> SpeakerRole:
+        """The label's own role, with two others present so that nothing can
+        be inferred from being the only other speaker."""
+        return infer_roles(_labelled(label, "Rep", "Prospect")).segments[0].role
+
+    @pytest.mark.parametrize("label", [
+        "Rep", "rep_1", "REP2", "AGENT-01", "Sales", "Sales Engineer",
+        "Sales Lead", "Lead Sales Engineer", "Sales Representative",
+        "Representative", "SalesRep", "Saleswoman", "Agents", "Customer Success",
+        "Customer Success Manager", "customer_success_1", "Client Services",
+        "Customer Service Rep", "Customer Support Agent",
+    ])
+    def test_seller_side_labels(self, label):
+        assert self.role_of(label) is SpeakerRole.REP
+
+    @pytest.mark.parametrize("label", [
+        "Prospect", "Prospect 2", "prospect_2", "Customer 2", "CLIENT-03",
+        "Buyer", "Lead", "Lead 1", "Clients", "Prospect - Head of Sales",
+        "Prospect (Customer Success Manager)",
+    ])
+    def test_buyer_side_labels(self, label):
+        assert self.role_of(label) is SpeakerRole.PROSPECT
+
+    @pytest.mark.parametrize("label", [
+        "Jim Leadbetter", "Prep Cook", "Misrepresented", "Salesforce Admin",
+        "Thérep", "spk_0", "Speaker 1",
+        # Either side of the call can have one of these.
+        "Engineering Lead",
+        # Names both sides, so it settles neither.
+        "Customer VP Sales", "Buyer's Agent",
+    ])
+    def test_labels_that_do_not_state_a_side(self, label):
+        assert self.role_of(label) is SpeakerRole.UNKNOWN
+
+    @pytest.mark.parametrize(("seller", "buyer"), [
+        ("Sales Lead", "Prospect"),
+        ("Customer Success Manager", "Customer"),
+        ("Rep", "Jim Leadbetter"),
+        ("Prep Cook", "Prospect"),
+        ("Sales", "Customer VP Sales"),
+    ])
+    def test_two_speakers_never_land_on_the_same_side(self, seller, buyer):
+        transcript = infer_roles(_labelled(seller, buyer))
+        assert [s.role for s in transcript.segments] == [
+            SpeakerRole.REP, SpeakerRole.PROSPECT,
+        ]
 
 
 # -- Signals and objections ----------------------------------------------

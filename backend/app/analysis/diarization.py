@@ -13,11 +13,13 @@ behaviour instead of confidently mis-attributing every signal.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from app.analysis.lexicons import PROSPECT_MARKERS, REP_MARKERS
-from app.analysis.text import PhraseMatcher, is_question, tokenize
+from app.analysis.text import PhraseMatcher, is_question, normalise, tokenize
 from app.domain.models import SpeakerRole, Transcript
 
 # Below this margin between the two sides' scores, the call is left unlabelled.
@@ -26,14 +28,60 @@ _DECISION_MARGIN = 0.15
 _REP_MATCHER = PhraseMatcher([(p, 1.0, "rep") for p in REP_MARKERS])
 _PROSPECT_MATCHER = PhraseMatcher([(p, 1.0, "prospect") for p in PROSPECT_MARKERS])
 
-# Explicit labels some tools emit. Checked before any heuristic.
-_EXPLICIT: dict[str, SpeakerRole] = {
-    "rep": SpeakerRole.REP, "sales": SpeakerRole.REP, "agent": SpeakerRole.REP,
-    "seller": SpeakerRole.REP, "salesperson": SpeakerRole.REP,
-    "prospect": SpeakerRole.PROSPECT, "customer": SpeakerRole.PROSPECT,
-    "client": SpeakerRole.PROSPECT, "buyer": SpeakerRole.PROSPECT,
-    "lead": SpeakerRole.PROSPECT,
+# Explicit labels some tools emit. Checked before any heuristic, as whole words:
+# "lead" is not in "Leadbetter" and "rep" is not in "Prep Cook".
+#
+# These words state a side on their own, whatever title surrounds them:
+# "Prospect - Head of Sales" is a buyer, "Customer Service Rep" a seller.
+_DECISIVE: dict[str, SpeakerRole] = {
+    "rep": SpeakerRole.REP, "representative": SpeakerRole.REP,
+    "agent": SpeakerRole.REP, "seller": SpeakerRole.REP,
+    "salesperson": SpeakerRole.REP, "salesrep": SpeakerRole.REP,
+    "salesman": SpeakerRole.REP, "saleswoman": SpeakerRole.REP,
+    "prospect": SpeakerRole.PROSPECT, "buyer": SpeakerRole.PROSPECT,
 }
+# These also turn up in the other side's job titles, so they count only when no
+# decisive word is present and they do not contradict each other.
+_SUGGESTIVE: dict[str, SpeakerRole] = {
+    "sales": SpeakerRole.REP,
+    "customer": SpeakerRole.PROSPECT, "client": SpeakerRole.PROSPECT,
+}
+# After "customer" or "client", these name a team at the seller.
+_SELLER_TEAMS = frozenset({"success", "support", "service", "services"})
+
+_LABEL_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def _role_from_label(speaker: str) -> SpeakerRole | None:
+    """The side a speaker label states, or None when it does not state one.
+
+    Digits and separators are ignored, so "rep_1", "Prospect 2" and "AGENT-01"
+    all work. A label naming both sides ("Buyer's Agent") names neither.
+    """
+    words = _LABEL_WORD_RE.findall(normalise(speaker))
+    if words == ["lead"]:
+        # Only on its own. Inside a title it means "head of", and either side
+        # can have an Engineering Lead.
+        return SpeakerRole.PROSPECT
+    side = _only_side(words, _DECISIVE)
+    if side is None and any(
+        first in ("customer", "client") and second in _SELLER_TEAMS
+        for first, second in pairwise(words)
+    ):
+        return SpeakerRole.REP
+    return side or _only_side(words, _SUGGESTIVE)
+
+
+def _only_side(
+    words: list[str], table: dict[str, SpeakerRole]
+) -> SpeakerRole | None:
+    """The one side ``words`` name in ``table``; None for neither or both."""
+    sides = {
+        role
+        for word in words
+        if (role := table.get(word) or table.get(word.removesuffix("s")))
+    }
+    return sides.pop() if len(sides) == 1 else None
 
 
 @dataclass
@@ -82,8 +130,7 @@ def _assign(stats: dict[str, _SpeakerStats]) -> dict[str, SpeakerRole]:
     explicit = {
         speaker: role
         for speaker in stats
-        for token, role in _EXPLICIT.items()
-        if token in speaker
+        if (role := _role_from_label(speaker)) is not None
     }
     if explicit:
         resolved = dict.fromkeys(stats, SpeakerRole.UNKNOWN)

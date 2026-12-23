@@ -122,6 +122,24 @@ there is nothing to weigh it against. Telling *"my boss wasn't interested"*
 apart from *"I'm not interested"* needs subject attribution, which is tracked
 separately.
 
+## Which side each speaker is on
+
+Signals, sentiment, engagement and talk time all depend on who is selling, so
+**label the speakers in your transcript if you can**. A label settles its
+speaker's side, and any number of people can be on each side:
+
+| Side | Words that state it |
+|---|---|
+| Seller | `Rep`, `Representative`, `Agent`, `Seller`, `Salesperson`, `Sales …`, and `Customer`/`Client` followed by `Success`, `Support` or `Service(s)` |
+| Buyer | `Prospect`, `Buyer`, `Customer`, `Client`, and `Lead` on its own |
+
+- Whole words only, in any case, ignoring digits and separators: `rep_1`,
+  `Prospect 2`, `AGENT-01`.
+- A job title does not change sides. `Sales Lead` is a seller, `Prospect - Head
+  of Sales` a buyer. `Engineering Lead` could be either, so it states no side.
+- A label that names both sides (`Buyer's Agent`) states neither.
+- When one of two speakers is labelled, the other is on the other side.
+
 ## Confidence
 
 Reported separately from the score, on [0,1]:
