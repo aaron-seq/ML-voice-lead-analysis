@@ -17,6 +17,7 @@ from app.analysis.lexicons import (
     NEGATORS,
     OBJECTION_PHRASES,
     OBJECTION_PLAYBOOK,
+    OUTCOME_PHRASES,
     SIGNAL_PHRASES,
 )
 from app.analysis.text import (
@@ -59,6 +60,16 @@ _SIGNAL_MATCHER = PhraseMatcher([
     (phrase, weight, signal_type)
     for signal_type, entries in SIGNAL_PHRASES.items()
     for phrase, weight in entries
+])
+
+# A booked meeting is an agreed next step, so a call cannot be "meeting booked" and
+# "no next step" at once. "That works" and "let's do that" are left out: on their own
+# they may be about anything. Matched apart from the signals above, because "Thursday
+# works" is a next step and still mentions a date.
+_BOOKING_MATCHER = PhraseMatcher([
+    (phrase, weight, SignalType.NEXT_STEP)
+    for phrase, weight in OUTCOME_PHRASES["meeting_booked"]
+    if weight >= 0.8
 ])
 
 _OBJECTION_MATCHER = PhraseMatcher([
@@ -214,7 +225,16 @@ def detect_signals(transcript: Transcript) -> list[Signal]:
         role_weight = _ROLE_WEIGHT[seg.role]
         words = find_words(seg.text)
         tokens = tokens_of(words)
-        for match in _SIGNAL_MATCHER.find(tokens):
+        matches = _SIGNAL_MATCHER.find(tokens)
+        next_step = {
+            position for match in matches if match.key is SignalType.NEXT_STEP
+            for position in range(match.start, match.end)
+        }
+        matches += [
+            match for match in _BOOKING_MATCHER.find(tokens)
+            if next_step.isdisjoint(range(match.start, match.end))
+        ]
+        for match in matches:
             if _is_negated(words, tokens, match.start):
                 continue
             signal_type: SignalType = match.key  # type: ignore[assignment]

@@ -1384,3 +1384,31 @@ class TestMultiPartyCalls:
         analysis = analyse(engine, "We discussed pricing and it went well.")
         assert analysis.talk_metrics.roles_uncertain is True
         assert any("could not be inferred" in w for w in analysis.metadata.warnings)
+
+
+class TestABookedMeetingIsANextStep:
+    @pytest.mark.parametrize("line", [
+        "Prospect: Tuesday works for me.",
+        "Rep: Great, I'll send you an invite.",
+    ])
+    def test_no_warning_that_nothing_was_agreed(self, engine, line):
+        _, analysis = engine.analyse_text(f"Rep: Hello.\nProspect: Hi.\n{line}\n", "x")
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert RiskFlag.NO_NEXT_STEP not in analysis.lead_score.risks
+
+    def test_the_day_still_counts_as_a_date(self, engine):
+        _, analysis = engine.analyse_text(
+            "Rep: Hello.\nProspect: Thursday works.\n", "x"
+        )
+        assert {s.type for s in analysis.signals} >= {
+            SignalType.NEXT_STEP, SignalType.TIMELINE,
+        }
+
+
+def test_sentiment_is_not_called_the_prospects_when_nobody_is_known(engine):
+    _, analysis = engine.analyse_text("It was a great call. " * 5, "x")
+    detail = next(
+        c.detail for c in analysis.lead_score.components if c.name == "sentiment"
+    )
+    assert analysis.sentiment.prospect is None
+    assert detail.startswith("Overall sentiment")

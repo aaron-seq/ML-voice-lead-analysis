@@ -42,6 +42,8 @@ it. Engine 1.1.0 becomes 1.3.0: re-analyse stored calls to bring them up to date
   disqualifies a lead. A request not to be contacted always does (#40).
 - Curly apostrophes, wrapped lines and roles given in JSON were ignored, which could
   lose speech or swap the two sides.
+- Agreeing a day or sending an invite counts as a next step. Such calls were scored
+  as if nothing had been agreed.
 - "Stop calling me" on its own ends a call as not interested, and "no, thank you" to
   an invite is a refusal even after agreeing a day.
 - Speakers whose name holds a comma, quotes or a phone number, and two speakers in

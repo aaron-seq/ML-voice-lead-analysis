@@ -12,7 +12,7 @@ Positive components, weighted out of 100:
 | Component | Weight | Source |
 |---|---:|---|
 | Need | 20 | `NEED`, `TECHNICAL_FIT` signals |
-| Next step | 18 | `NEXT_STEP` signals |
+| Next step | 18 | `NEXT_STEP` signals, including an agreed day or a sent invite |
 | Budget | 15 | `BUDGET` signals |
 | Authority | 13 | `AUTHORITY` signals |
 | Timeline | 12 | `TIMELINE`, `URGENCY` signals |
@@ -20,7 +20,8 @@ Positive components, weighted out of 100:
 | Sentiment | 10 | Prospect sentiment level and trajectory |
 
 Each component contributes `raw × weight`, where `raw ∈ [0,1]` is the strength of
-the strongest matching signal plus a small corroboration bonus.
+the strongest matching signal plus a small corroboration bonus. Enthusiasm, competitor
+and social-proof signals are reported but add no points.
 
 Talk share is measured in seconds when the transcript is timed, and in words
 otherwise. The `engagement` detail says which.

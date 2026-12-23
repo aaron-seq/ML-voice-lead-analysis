@@ -227,7 +227,8 @@ def _sentiment_component(sentiment: SentimentAnalysis) -> tuple[float, str]:
     level = sentiment.prospect if sentiment.prospect is not None else sentiment.overall
     raw = (level + 1.0) / 2.0
     raw += sentiment.trend * 0.15
-    detail = f"Prospect sentiment {level:+.2f}, trend {sentiment.trend:+.2f}"
+    whose = "Prospect" if sentiment.prospect is not None else "Overall"
+    detail = f"{whose} sentiment {level:+.2f}, trend {sentiment.trend:+.2f}"
     return max(0.0, min(1.0, raw)), detail
 
 
@@ -305,7 +306,7 @@ _RISK_DETAIL: dict[RiskFlag, str] = {
     RiskFlag.COMPETITOR_INCUMBENT: "An incumbent competitor is in place",
     RiskFlag.LOW_ENGAGEMENT: "Prospect contributed very little to the conversation",
     RiskFlag.REP_MONOLOGUE: "Rep delivered an extended monologue",
-    RiskFlag.NEGATIVE_SENTIMENT_TREND: "Prospect sentiment declined over the call",
+    RiskFlag.NEGATIVE_SENTIMENT_TREND: "Sentiment declined over the call",
 }
 
 
