@@ -1,0 +1,39 @@
+# The cooldown gives a compromised release a week to be noticed and pulled.
+# Security updates are not delayed by it.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+        # Pinned exactly so a new accessibility rule arrives in its own pull
+        # request, where a failure is attributable.
+        exclude-patterns: ['@axe-core/playwright', playwright]
+    ignore:
+      # typescript-eslint does not support TypeScript 6.1 or later yet. See #46.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories: [/backend, /frontend]
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }

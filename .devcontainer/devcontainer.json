@@ -1,0 +1,13 @@
+{
+  "name": "CallSense",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  "postCreateCommand": "make setup",
+  "forwardPorts": [8000, 3000],
+  "portsAttributes": {
+    "8000": { "label": "API" },
+    "3000": { "label": "Dashboard" }
+  }
+}

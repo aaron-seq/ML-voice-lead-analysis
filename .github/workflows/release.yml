@@ -1,0 +1,35 @@
+name: Release
+
+# Pushing a tag like v1.1.0 prepares a DRAFT release. A maintainer reads the
+# notes and presses Publish; nothing is published from here.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions: {}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The version appears in three files. A tag that disagrees with any of
+      # them would ship an API that reports the wrong version of itself.
+      - name: Tag matches the packaged version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qF "version = \"$version\"" backend/pyproject.toml
+          grep -qF "app_version: str = \"$version\"" backend/app/core/config.py
+          test "$(jq -r .version frontend/package.json)" = "$version"
+          grep -qF "## [$version]" CHANGELOG.md
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
