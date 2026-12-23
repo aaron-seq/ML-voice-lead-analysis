@@ -112,6 +112,8 @@ alembic revision --autogenerate -m "add column"
 alembic upgrade head
 ```
 
+PostgreSQL databases created by 1.0 need `ALTER TABLE audit_events DROP CONSTRAINT IF EXISTS audit_events_call_id_fkey;`, or the audit log loses the ids of deleted calls. Startup runs it; run it yourself, as the table's owner, if the log says it could not.
+
 Alembic is deliberately not vendored — adding migration infrastructure before
 there is a production deployment with data to migrate is premature.
 

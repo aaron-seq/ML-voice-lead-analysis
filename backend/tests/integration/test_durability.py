@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 from app.analysis.engine import AnalysisEngine
 from app.db import session as session_module
@@ -232,3 +232,26 @@ class TestAuditTrail:
         assert self.events(client, call["id"]) == [
             ("call.ingest", {"status": "failed", "reason": "empty_transcript"})
         ]
+
+    def test_a_deleted_call_is_still_named(self, client):
+        """PostgreSQL used to blank the id in every event of a deleted call."""
+        call_id = create_call(client)["id"]
+        client.delete(f"{API}/calls/{call_id}")
+        actions = [action for action, _ in self.events(client, call_id)]
+        assert actions == ["call.ingest", "call.delete"]
+
+    def test_databases_created_by_1_0_are_corrected_at_startup(self, client, settings):
+        if "postgresql" not in settings.database_url:
+            pytest.skip("SQLite does not enforce foreign keys")
+
+        async def restore_the_old_constraint() -> None:
+            async with session_module._engine.begin() as connection:
+                await connection.execute(text(
+                    "ALTER TABLE audit_events ADD CONSTRAINT "
+                    "audit_events_call_id_fkey FOREIGN KEY (call_id) "
+                    "REFERENCES calls (id) ON DELETE SET NULL"
+                ))
+
+        client.portal.call(restore_the_old_constraint)
+        client.portal.call(session_module.create_schema)
+        self.test_a_deleted_call_is_still_named(client)
