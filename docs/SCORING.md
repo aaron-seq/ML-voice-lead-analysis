@@ -257,7 +257,7 @@ timings. Full rationale in
 | `overtalk_seconds` | Total airtime with both parties speaking |
 | `rep_response_latency_s` / `prospect_…` | Mean silence before each side replies |
 | `rep_speech_rate_wpm` / `prospect_…` | Words per minute over time actually spent speaking |
-| `dead_air_ratio` | Share of the call nobody was speaking |
+| `dead_air_ratio` | Share of the call nobody was speaking, whether or not their side is known |
 | `prospect_share_by_third` | Prospect's share of talk time in each third of the call |
 | `observations` | Plain-language notes, each naming the number behind it |
 

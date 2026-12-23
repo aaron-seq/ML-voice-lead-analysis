@@ -254,18 +254,27 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
         prospect_speech_rate_wpm=_speech_rate(prospect_turns),
         rep_response_latency_s=rep_latency,
         prospect_response_latency_s=prospect_latency,
-        # Time nobody is recorded as speaking. Overtalk is subtracted because
-        # overlapping turns double-count that airtime, which would otherwise
-        # let attributed speech exceed the call span and drive this negative.
         dead_air_ratio=(
-            round(max(0.0, (span - (attributed - overtalk))) / span, 4)
-            if span > 0
-            else None
+            round(max(0.0, span - _airtime(turns)) / span, 4) if span > 0 else None
         ),
         prospect_share_by_third=(
             _share_by_third(turns, call_start, call_end) if split_is_sound else None
         ),
     )
+
+
+def _airtime(turns: list[Turn]) -> float:
+    """Seconds during which anyone, of any role, was speaking.
+
+    The union of the turns' intervals, so time with several people talking
+    counts once. Relies on ``turns`` being in start order.
+    """
+    total = 0.0
+    covered_until = turns[0].start_s
+    for turn in turns:
+        total += max(0.0, turn.end_s - max(turn.start_s, covered_until))
+        covered_until = max(covered_until, turn.end_s)
+    return total
 
 
 def _overlaps(turns: list[Turn]) -> tuple[int, int, float]:

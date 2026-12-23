@@ -425,3 +425,36 @@ class TestTiedTimings:
         assert result.interruptions_by_rep == 0
         assert result.interruptions_by_prospect == 0
         assert result.overtalk_seconds == pytest.approx(6.0)
+
+
+class TestDeadAirCountsEverySpeaker:
+    """Silence is time nobody is speaking, whoever that somebody is."""
+
+    LINE = "so this is what we were talking about the other day"
+
+    def test_a_gapless_call_between_three_speakers_has_no_silence(self):
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Rep: {self.LINE}"),
+            ("00:00:10.000", "00:00:20.000", f"Jordan: {self.LINE}"),
+            ("00:00:20.000", "00:00:30.000", f"Prospect: {self.LINE}"),
+        )
+        assert result.dead_air_ratio == 0.0
+
+    def test_silence_does_not_depend_on_knowing_the_roles(self):
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"spk_0: {self.LINE}"),
+            ("00:00:10.000", "00:00:20.000", f"spk_1: {self.LINE}"),
+            ("00:00:30.000", "00:00:40.000", f"spk_2: {self.LINE}"),
+        )
+        assert result.dead_air_ratio == pytest.approx(0.25)
+        assert not any("silence" in note for note in describe(result))
+
+    def test_three_people_talking_at_once_are_not_counted_three_times(self):
+        """Subtracting each pair's overlap over-corrects once three overlap."""
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Rep: {self.LINE}"),
+            ("00:00:01.000", "00:00:10.000", f"Prospect: {self.LINE}"),
+            ("00:00:02.000", "00:00:10.000", f"Customer 2: {self.LINE}"),
+            ("00:00:15.000", "00:00:20.000", f"Rep: {self.LINE}"),
+        )
+        assert result.dead_air_ratio == pytest.approx(0.25)
