@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import textwrap
 from pathlib import Path
 
@@ -350,3 +351,95 @@ class TestEncodings:
     def test_damaged_utf8_is_still_read_as_utf8(self):
         content = "Rep: Café?\nClient: Oui ".encode() + b"\xff"
         assert parse_transcript(content).segments[0].text == "Café?"
+
+
+def segments_json(**fields: object) -> dict:
+    """Two turns, the first carrying ``fields``."""
+    return {"segments": [
+        {"speaker": "Rep", "text": "Is there budget?", **fields},
+        {"speaker": "Client", "text": "Yes.", "start": 5, "end": 6},
+    ]}
+
+
+class TestUnexpectedInput:
+    """Odd input parses or is refused by name; it is never an internal error."""
+
+    @pytest.mark.parametrize(
+        ("role", "expected"),
+        [("agent", "rep"), ("Assistant", "rep"), ("customer", "prospect"),
+         ("user", "prospect"), ("rep", "rep"), ("moderator", "unknown"),
+         (None, "unknown"), (7, "unknown")],
+    )
+    def test_roles_from_other_tools(self, role, expected):
+        transcript = parse_transcript(json.dumps(segments_json(role=role)))
+        assert transcript.segments[0].role == expected
+
+    def test_turns_with_a_role_and_no_name(self, engine):
+        transcript, _ = engine.analyse_text(json.dumps({"messages": [
+            {"role": "user", "content": "How much is it?"},
+            {"role": "assistant", "content": "It depends."},
+        ]}), "t")
+        assert [s.role for s in transcript.segments] == ["prospect", "rep"]
+
+    @pytest.mark.parametrize(
+        ("start", "end", "expected"),
+        [(1, 2, (1.0, 2.0)), ("1.5", "2", (1.5, 2.0)), (0, None, (0.0, None)),
+         (float("nan"), 2, (None, 2.0)), (1, float("inf"), (1.0, None)),
+         (1, "Infinity", (1.0, None)), (-1, 2, (None, 2.0)),
+         (3, 2, (None, None)), (1, int("9" * 400), (1.0, None)), ("soon", 2, (None, 2.0))],
+    )
+    def test_impossible_timings_are_treated_as_missing(self, start, end, expected):
+        transcript = parse_transcript(json.dumps(segments_json(start=start, end=end)))
+        assert (transcript.segments[0].start_s, transcript.segments[0].end_s) == expected
+
+    @pytest.mark.parametrize("stamp", ["1:2:..", "::::", "9" * 400, ",", "0:12"])
+    def test_malformed_bracket_timestamps_do_not_lose_the_turn(self, stamp):
+        transcript = parse_transcript(f"[{stamp}] Rep: Hello.\nClient: Hi.\nRep: Ok.")
+        assert transcript.segments[0].text == "Hello."
+        assert transcript.segments[0].start_s == (12.0 if stamp == "0:12" else None)
+
+    def test_null_language(self):
+        content = json.dumps({**segments_json(), "language": None})
+        assert parse_transcript(content).language == "en"
+
+    def test_strings_in_a_segment_list_are_speech(self):
+        content = json.dumps({"segments": ["Hello.", {"text": "Hi."}]})
+        assert [s.text for s in parse_transcript(content).segments] == ["Hello.", "Hi."]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "[" * 100_000,
+            '{"a":' * 50_000 + "1" + "}" * 50_000,
+            '{"segments": [{"text": "hi", "end": ' + "9" * 5000 + "}]}",
+            '{"segments": [{"text": ' + "[" * 900 + "]" * 900 + "}]}",
+            '{"results": {"items": [1], "speaker_labels": {"segments": [1]}}}',
+            '{"results": {"speaker_labels": null, "transcripts": null}}',
+            '{"results": {"transcripts": [{"transcript": 5}]}}',
+            '{"\\ud800": 1}',
+        ],
+        ids=["open", "deep", "long-number", "deep-text", "aws-items", "aws-null",
+             "aws-type", "surrogate-key"],
+    )
+    def test_malformed_json_is_refused(self, content):
+        with pytest.raises(UnsupportedFormatError) as exc:
+            parse_transcript(content)
+        json.dumps(exc.value.to_dict(), ensure_ascii=False).encode()
+
+    def test_nul_and_lone_surrogates_do_not_reach_the_result(self, engine):
+        content = json.dumps(segments_json(
+            speaker="R\0ep", text="Is there\0 budget \ud83d?"
+        ) | {"source_format": "x\0" * 40, "language": "e\0n"})
+        transcript, analysis = engine.analyse_text(content, "t")
+        stored = transcript.model_dump_json() + analysis.model_dump_json()
+        assert "\\u0000" not in stored
+        stored.encode()
+        assert transcript.segments[0].speaker == "Rep"
+        assert len(transcript.source_format) <= 32
+
+    def test_nul_in_text(self):
+        assert turns("Rep: Hel\0lo.\nClient: Hi.") == [("Rep", "Hello."), ("Client", "Hi.")]
+
+    def test_binary_files_are_refused(self):
+        with pytest.raises(UnsupportedFormatError, match="binary"):
+            parse_transcript(random.Random(0).randbytes(5000))

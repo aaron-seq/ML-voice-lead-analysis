@@ -51,14 +51,52 @@ _VTT_TAG_RE = re.compile(r"</?[a-z][^<>]*>")
 _VTT_COMMENT_RE = re.compile(r"(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)")
 
 
-def _timestamp_to_seconds(value: str) -> float:
-    """Parse ``HH:MM:SS.mmm`` / ``MM:SS.mmm`` into seconds."""
-    value = value.replace(",", ".")
-    parts = value.split(":")
+# Control characters no text file contains. NUL is handled separately.
+_CONTROL_RE = re.compile(r"[\x01-\x08\x0e-\x19]")
+
+# What other tools call the two sides of a sales call.
+_ROLES: dict[str, SpeakerRole] = {
+    **dict.fromkeys(
+        ("rep", "agent", "assistant", "sales", "salesperson", "seller"),
+        SpeakerRole.REP,
+    ),
+    **dict.fromkeys(
+        ("prospect", "customer", "user", "client", "buyer", "lead"),
+        SpeakerRole.PROSPECT,
+    ),
+}
+
+# Beyond any clock a transcript could use, epoch milliseconds included.
+_MAX_OFFSET = 1e13
+
+
+def _timestamp_to_seconds(value: str) -> float | None:
+    """Parse ``HH:MM:SS.mmm`` / ``MM:SS.mmm`` into seconds, if it is a time."""
     seconds = 0.0
-    for part in parts:
-        seconds = seconds * 60 + float(part)
+    try:
+        for part in value.replace(",", ".").split(":"):
+            seconds = seconds * 60 + float(part)
+    except ValueError:
+        return None
     return seconds
+
+
+def _coerce_offset(value: Any) -> float | None:
+    """A usable time offset, or None: NaN, infinite and negative ones are not."""
+    try:
+        offset = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return offset if 0 <= offset < _MAX_OFFSET else None
+
+
+def _storable(value: Any) -> str:
+    """Text without the NULs and lone surrogates that JSON escapes can carry.
+
+    Neither can be stored in PostgreSQL or encoded in a response.
+    """
+    text = str(value).replace("\x00", "")
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 def _finalise(
@@ -69,17 +107,21 @@ def _finalise(
     """Clean, drop empties and index a list of raw segment dicts."""
     segments: list[TranscriptSegment] = []
     for item in raw_segments:
-        text = clean_transcript_text(str(item.get("text", "")))
+        text = clean_transcript_text(_storable(item.get("text", "")))
         if not text:
             continue
+        start = _coerce_offset(item.get("start_s"))
+        end = _coerce_offset(item.get("end_s"))
+        if start is not None and end is not None and end < start:
+            start = end = None
         segments.append(
             TranscriptSegment(
                 index=len(segments),
-                speaker=str(item.get("speaker") or "unknown"),
+                speaker=_storable(item.get("speaker") or "unknown"),
                 role=item.get("role", SpeakerRole.UNKNOWN),
                 text=text,
-                start_s=item.get("start_s"),
-                end_s=item.get("end_s"),
+                start_s=start,
+                end_s=end,
             )
         )
     if not segments:
@@ -87,7 +129,11 @@ def _finalise(
             "Transcript contains no usable text after cleaning",
             source_format=source_format,
         )
-    return Transcript(source_format=source_format, segments=segments, language=language)
+    return Transcript(
+        source_format=source_format,
+        segments=segments,
+        language=_storable(language or "en"),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -103,10 +149,10 @@ def _parse_aws_transcribe(payload: dict[str, Any]) -> Transcript:
     split into sentences so downstream timeline analysis still has structure.
     """
     results = payload["results"]
-    language = payload.get("LanguageCode", "en").split("-")[0]
+    language = (payload.get("LanguageCode") or "en").split("-")[0]
 
-    items = results.get("items", [])
-    labels = results.get("speaker_labels", {}).get("segments", [])
+    items = results.get("items") or []
+    labels = (results.get("speaker_labels") or {}).get("segments") or []
 
     if labels and items:
         # Labels say which segment each start time belongs to. Walking the items
@@ -123,15 +169,15 @@ def _parse_aws_transcribe(payload: dict[str, Any]) -> Transcript:
             content = item["alternatives"][0]["content"]
             if item.get("type") != "punctuation":
                 current = segment_at.get(item.get("start_time"), current)
-                words[current].append(content)
+                words[current].append(" " + content)
             elif words[current]:
-                words[current][-1] += content
+                words[current].append(content)
         raw: list[dict[str, Any]] = [
             {
                 "speaker": seg.get("speaker_label", "unknown"),
-                "text": " ".join(spoken),
-                "start_s": float(seg["start_time"]),
-                "end_s": float(seg["end_time"]),
+                "text": "".join(spoken),
+                "start_s": seg.get("start_time"),
+                "end_s": seg.get("end_time"),
             }
             for seg, spoken in zip(labels, words, strict=True)
             if spoken
@@ -154,25 +200,25 @@ def _parse_segment_list(
     """Whisper-style and generic ``{key: [{start, end, text, speaker}]}``."""
     raw = []
     for item in payload[key]:
+        if isinstance(item, str):
+            item = {"text": item}
         if not isinstance(item, dict):
             continue
+        text = item.get("text") or item.get("content") or ""
+        if isinstance(text, (dict, list)):
+            raise UnsupportedFormatError("Segment text must be a string")
+        label = str(item.get("role") or "")
+        role = _ROLES.get(label.strip().lower(), SpeakerRole.UNKNOWN)
+        # Chat-style exports name nobody: the role is what tells turns apart.
+        nameless = label if role is SpeakerRole.UNKNOWN else role.value
         raw.append({
-            "speaker": item.get("speaker") or item.get("speaker_label") or "unknown",
-            "role": item.get("role", SpeakerRole.UNKNOWN),
-            "text": item.get("text") or item.get("content") or "",
-            "start_s": _coerce_float(item.get("start", item.get("start_s"))),
-            "end_s": _coerce_float(item.get("end", item.get("end_s"))),
+            "speaker": item.get("speaker") or item.get("speaker_label") or nameless,
+            "role": role,
+            "text": text,
+            "start_s": item.get("start", item.get("start_s")),
+            "end_s": item.get("end", item.get("end_s")),
         })
     return _finalise(raw, source_format, payload.get("language", "en"))
-
-
-def _coerce_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def parse_json(payload: dict[str, Any]) -> Transcript:
@@ -182,7 +228,9 @@ def parse_json(payload: dict[str, Any]) -> Transcript:
 
     # Native CallSense transcript round-trips exactly.
     if payload.get("source_format") and isinstance(payload.get("segments"), list):
-        return _parse_segment_list(payload, "segments", str(payload["source_format"]))
+        # The database column holds 32 characters.
+        source_format = _storable(payload["source_format"])[:32]
+        return _parse_segment_list(payload, "segments", source_format)
 
     if isinstance(payload.get("segments"), list):
         is_whisper = "language" in payload or "duration" in payload
@@ -201,7 +249,7 @@ def parse_json(payload: dict[str, Any]) -> Transcript:
 
     raise UnsupportedFormatError(
         "Unrecognised JSON transcript shape",
-        top_level_keys=sorted(payload.keys())[:12],
+        top_level_keys=sorted(_storable(key) for key in payload)[:12],
     )
 
 
@@ -400,16 +448,26 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
         UnsupportedFormatError: Content matched no known dialect.
     """
     text = _decode(content) if isinstance(content, bytes) else content
-    text = text.removeprefix("\ufeff")
+    text = text.removeprefix("\ufeff").replace("\x00", "")
 
     if not text.strip():
         raise EmptyTranscriptError("Transcript is empty", filename=filename)
+
+    if len(_CONTROL_RE.findall(text)) > len(text) / 100:
+        raise UnsupportedFormatError(
+            "Content looks like a binary file, not a text transcript",
+            filename=filename,
+        )
 
     stripped = text.lstrip()
 
     if stripped.startswith(("{", "[")):
         try:
             payload = json.loads(text)
+        except RecursionError as exc:
+            raise UnsupportedFormatError(
+                "JSON is nested too deeply to be a transcript", filename=filename
+            ) from exc
         except json.JSONDecodeError as exc:
             # A leading '{' means JSON was clearly intended, so report the
             # parse error. A leading '[' does not: transcripts routinely open
@@ -421,6 +479,11 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
                     filename=filename, line=exc.lineno,
                 ) from exc
             payload = None
+        except ValueError as exc:  # A number too long to convert.
+            raise UnsupportedFormatError(
+                f"Content looks like JSON but failed to parse: {exc}",
+                filename=filename,
+            ) from exc
 
         if payload is not None:
             if isinstance(payload, list):
@@ -429,7 +492,17 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
                 raise UnsupportedFormatError(
                     "JSON transcript must be an object or array", filename=filename
                 )
-            return parse_json(payload)
+            try:
+                return parse_json(payload)
+            except (
+                AttributeError, IndexError, KeyError, RecursionError, TypeError,
+                ValueError,
+            ) as exc:
+                # The payload's structure is the caller's, so a field of the
+                # wrong shape is their error to fix, not an internal one.
+                raise UnsupportedFormatError(
+                    "JSON transcript is malformed", filename=filename
+                ) from exc
 
     if stripped.upper().startswith("WEBVTT") or _VTT_CUE_RE.search(text[:4000]):
         return parse_subtitles(text)
