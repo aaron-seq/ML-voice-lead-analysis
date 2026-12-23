@@ -126,6 +126,38 @@ class TestEnginePerformance:
         assert statistics.mean(timings) < MAX_MEAN_MS_PER_CALL
 
 
+class TestParsingScalesLinearly:
+    """Keep parsing linear in the size of the input, whatever the input is."""
+
+    CUE = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
+
+    @pytest.mark.parametrize(
+        ("prefix", "unit"),
+        [
+            ("Rep: hi\nClient: ", "[music "),
+            ("Rep: hi\nClient: ", "(unclear "),
+            (CUE, "<v a"),
+            (CUE, "<a"),
+            (CUE + "<v", " "),
+        ],
+        ids=["bracket", "paren", "voice", "tag", "voice-space"],
+    )
+    def test_repeated_unit(self, prefix: str, unit: str):
+        def fastest(size: int) -> float:
+            content = prefix + unit * (size // len(unit)) + "x"
+            return min(_time_ms(lambda: parse_transcript(content), 5))
+
+        growth = 8
+        small_ms = fastest(10_000)
+        large_ms = fastest(10_000 * growth)
+        ratio = large_ms / max(small_ms, 1e-6)
+        print(f"\n  {unit!r}: {growth}x input -> {ratio:.1f}x time")
+
+        # Linear is 8x and quadratic is 64x, so 3x headroom absorbs a noisy
+        # runner without letting a quadratic pattern through.
+        assert ratio < growth * 3
+
+
 class TestPhraseMatcherPerformance:
     def test_matching_is_sublinear_in_phrase_count(self):
         """The matcher indexes by first token, so adding phrases that never

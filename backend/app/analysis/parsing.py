@@ -33,7 +33,10 @@ _VTT_CUE_RE = re.compile(
     r"(?P<start>\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*"
     r"(?P<end>\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})"
 )
-_VTT_VOICE_RE = re.compile(r"<v\s+([^>]+)>", re.IGNORECASE)
+# Tag and annotation patterns exclude their own opening character, here and in
+# text.py: a match never scans past the next opener, which keeps parsing linear.
+_VTT_VOICE_RE = re.compile(r"<v\s([^<>]+)>", re.IGNORECASE)
+_VTT_TAG_RE = re.compile(r"</?[a-z][^<>]*>")
 
 
 def _timestamp_to_seconds(value: str) -> float:
@@ -208,7 +211,7 @@ def parse_subtitles(content: str) -> Transcript:
         if voice:
             speaker = voice.group(1).strip()
             text = _VTT_VOICE_RE.sub("", text)
-        text = re.sub(r"</?[a-z][^>]*>", "", text)
+        text = _VTT_TAG_RE.sub("", text)
 
         # A leading "Name:" inside the cue is a common diarisation convention.
         inline = _SPEAKER_LINE_RE.match(text)
