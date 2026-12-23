@@ -1,11 +1,21 @@
 {
   "cases": {
+    "backend/tests/golden/cases/day-agreed-then-no-thank-you.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 5.3
+    },
     "backend/tests/golden/cases/day-agreed-then-signed-elsewhere.txt": {
       "band": "disqualified",
       "outcome": "meeting_booked",
       "score": 0.0
     },
     "backend/tests/golden/cases/like-i-told-the-other-vendor.txt": {
+      "band": "disqualified",
+      "outcome": "not_interested",
+      "score": 0.0
+    },
+    "backend/tests/golden/cases/not-interested-dont-schedule.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
       "score": 0.0

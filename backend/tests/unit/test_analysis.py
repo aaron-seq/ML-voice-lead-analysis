@@ -291,6 +291,30 @@ class TestOutcome:
         ))
         assert analysis.outcome.label is CallOutcomeLabel.NOT_INTERESTED
 
+    @pytest.mark.parametrize("closing", [
+        "Prospect: Tuesday works.\nRep: Anything else?\nProspect: No, thank you.\n",
+        "Prospect: Tuesday works. No, thank you, that's all.\n",
+    ])
+    def test_a_polite_no_after_booking_is_not_a_rejection(self, engine, closing):
+        analysis = analyse(engine, "Rep: Shall we say Tuesday?\n" + closing)
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("call", [
+        "Rep: Could I show you a demo?\nProspect: No, thank you.\n",
+        # Somebody else's booking, and a booking that is no longer the last word.
+        "Prospect A: Tuesday works.\nRep: And for you?\nProspect B: No, thank you.\n",
+        "Prospect: Tuesday works.\nRep: Great.\nProspect: Actually, hold on.\n"
+        "Rep: Shall I still book it?\nProspect: No, thank you.\n",
+        "Prospect: Tuesday works.\nRep: Anything else?\n"
+        "Prospect: No, thank you. We're not interested after all.\n",
+        "Prospect: I don't think Tuesday works.\nRep: Anything else?\n"
+        "Prospect: No, thank you.\n",
+    ])
+    def test_no_thank_you_is_otherwise_still_a_rejection(self, engine, call):
+        analysis = analyse(engine, "Rep: Thanks for the time.\n" + call)
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+
     def test_no_signal_yields_no_clear_outcome(self, engine):
         analysis = analyse(engine, (
             "Rep: The weather has been strange this week.\n"
@@ -330,6 +354,15 @@ class TestRejectionTargeting:
             "something quicker.\n"
         ))
         assert analysis.outcome.label is not CallOutcomeLabel.NOT_A_FIT
+
+    @pytest.mark.parametrize("line", [
+        "We're not interested. Don't schedule a demo.",
+        "We're not interested, don't schedule a demo.",
+        "This is not a fit. Next week I'm away anyway.",
+    ])
+    def test_a_date_in_the_next_statement_does_not_excuse_a_rejection(self, engine, line):
+        analysis = analyse(engine, f"Rep: Shall we set up a demo?\nProspect: {line}\n")
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
 
     def test_a_genuine_fit_rejection_still_fires(self):
         """The guard must not swallow the case it was carved out of."""

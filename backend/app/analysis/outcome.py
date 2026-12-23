@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from itertools import pairwise
+from itertools import groupby, pairwise
 from typing import NamedTuple
 
 from app.analysis.lexicons import (
@@ -106,14 +106,6 @@ _SCHEDULE_OBJECTS: frozenset[str] = frozenset({
 _OBJECT_LOOKAHEAD = 3
 
 
-def _rejection_targets_a_schedule(tokens: list[str], end: int) -> bool:
-    """Whether a rejection phrase is aimed at a date rather than the offering."""
-    return any(
-        token in _SCHEDULE_OBJECTS
-        for token in tokens[end:end + _OBJECT_LOOKAHEAD]
-    )
-
-
 # Where one statement ends and the next begins: punctuation, or a connective
 # that starts a new thought. Zero-width, so each clause keeps its punctuation.
 _CLAUSE_BREAK = re.compile(
@@ -149,6 +141,14 @@ def _clause_of(
             )
         start += len(tokens)
     raise ValueError(f"{match.phrase!r} was not matched in this text")
+
+
+def _rejection_targets_a_schedule(text: str, match: PhraseMatch) -> bool:
+    """Whether a rejection phrase is aimed at a date rather than the offering."""
+    # Within the clause: in "we're not interested. Don't schedule a demo" the
+    # schedule belongs to the next statement.
+    after = _clause_of(text, match).after
+    return not _SCHEDULE_OBJECTS.isdisjoint(after[:_OBJECT_LOOKAHEAD])
 
 
 # Issue #40: "the other vendor said we're not a fit" and "we told the incumbent
@@ -315,6 +315,29 @@ def _is_taken_back(
     return agreed is not None and agreed > (seg.index, match.start)
 
 
+def _is_polite_close(
+    transcript: Transcript,
+    seg: TranscriptSegment,
+    match: PhraseMatch,
+    agreements: dict[str, Position],
+) -> bool:
+    """Whether "no, thank you" only declines something extra after a booking.
+
+    "Tuesday works." / "Anything else?" / "No, thank you." ends a good call. It
+    has to come in the turn the speaker agreed the day in, or their next one;
+    any later and it may well be answering "shall I still book it?".
+    """
+    speaker = seg.speaker.lower()
+    agreed = agreements.get(speaker)
+    if match.phrase != "no thank you" or agreed is None:
+        return False
+    if agreed > (seg.index, match.start):
+        return False
+    since = transcript.segments[agreed[0]:seg.index + 1]
+    turns = [name for name, _ in groupby(s.speaker.lower() for s in since)]
+    return turns.count(speaker) <= 2
+
+
 def classify_outcome(transcript: Transcript) -> CallOutcome:
     """Determine what the call actually resulted in."""
     segments = transcript.segments
@@ -337,13 +360,14 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
 
-            # A rejection aimed at a date or at another vendor is not a
-            # rejection of the offering, and a rejection outranks every
-            # positive outcome, so letting one through costs the whole call's
-            # classification.
+            # A rejection aimed at a date, at another vendor or at "anything
+            # else?" is not a rejection of the offering, and a rejection
+            # outranks every positive outcome, so letting one through costs the
+            # whole call's classification.
             if CallOutcomeLabel(label) in REJECTION_OUTCOMES and (
-                _rejection_targets_a_schedule(tokens, match.end)
+                _rejection_targets_a_schedule(seg.text, match)
                 or _is_between_prospect_and_vendor(seg.text, match)
+                or _is_polite_close(transcript, seg, match, agreements)
             ):
                 continue
 

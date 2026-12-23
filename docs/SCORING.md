@@ -84,8 +84,8 @@ The cap exists so risk flags cannot drive an otherwise-strong call to zero.
 | Cold | < 48 |
 | Disqualified | — set only by explicit rejection |
 
-**`DISQUALIFIED` is not a score threshold.** It is applied only when the prospect
-actually rejected the offering (outcome `not_interested` / `not_a_fit`, or a
+**`DISQUALIFIED` is not a score threshold.** It is applied only when the deal was
+actually turned down (outcome `not_interested` / `not_a_fit`, or a
 need/competitor objection at severity ≥ 0.85 that the prospect did not get past,
 see below). A call that simply produced few signals is a *cold* lead, not a dead
 one. Collapsing the two would make "show me disqualified leads" return every
@@ -142,6 +142,10 @@ a tool" disqualifies by itself, with or without "not interested" in front of it.
 Once the same prospect agrees a day, an objection they raised before that no
 longer does; one raised after it still does. The objection stays on the analysis
 and its penalty still applies either way.
+
+**"No, thank you" straight after agreeing a day** ("Anything else?") declines
+the extra, not the meeting, so it is not counted as a rejection at all. Two turns
+later, or from anyone else, it is.
 
 Known limits, all of which leave the call disqualified: "Tuesday at ten works",
 "next week works", "let's do Tuesday" and "Monday or Tuesday works" are not

@@ -42,6 +42,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 #   declining the deal.
 # - A need or competitor objection raised before that agreement still costs its
 #   penalty but no longer disqualifies by itself.
+# - "No, thank you" straight after agreeing a day is not a rejection, and "we're
+#   not interested. Don't schedule a demo" is one.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
