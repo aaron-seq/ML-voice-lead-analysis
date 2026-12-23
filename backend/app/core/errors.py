@@ -41,6 +41,11 @@ class EmptyTranscriptError(ValidationError):
     code = "empty_transcript"
 
 
+class PayloadTooLargeError(CallSenseError):
+    status_code = 413
+    code = "payload_too_large"
+
+
 class NotFoundError(CallSenseError):
     status_code = 404
     code = "not_found"

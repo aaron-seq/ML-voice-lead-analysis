@@ -1,0 +1,176 @@
+"""What the HTTP layer guarantees whatever a route does: every response is
+counted, logged and carries the standard headers."""
+
+from __future__ import annotations
+
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.errors import StorageError
+from app.core.metrics import registry
+from app.main import BODY_OVERHEAD_BYTES, create_app
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+@pytest.fixture
+def app(settings):
+    return create_app(settings)
+
+
+@pytest.fixture
+def raising(app):
+    """A client for an app with one route per kind of failure."""
+
+    @app.get("/boom/{kind}")
+    async def boom(kind: str):
+        if kind == "storage":
+            raise StorageError("Failed to read /srv/blobs/x", key="parsed/x")
+        raise RuntimeError("password=hunter2")
+
+    with TestClient(app) as client:
+        registry.reset()
+        yield client
+        registry.reset()
+
+
+class TestUnhandledExceptions:
+    def test_the_response_carries_the_standard_headers(self, raising):
+        response = raising.get("/boom/bug", headers={**ORIGIN, "X-Request-ID": "abc"})
+
+        assert response.status_code == 500
+        assert response.json()["code"] == "internal_error"
+        assert response.json()["request_id"] == "abc"
+        assert "hunter2" not in response.text
+        assert response.headers["X-Request-ID"] == "abc"
+        assert "Server-Timing" in response.headers
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Access-Control-Allow-Origin"] == ORIGIN["Origin"]
+
+    def test_it_is_counted_and_logged(self, raising, caplog):
+        caplog.set_level(logging.INFO)
+        raising.get("/boom/bug")
+
+        assert (
+            'callsense_http_requests_total{method="GET",route="/boom/{kind}",'
+            'status="500"} 1'
+        ) in registry.render()
+        access = [r for r in caplog.records if r.name == "app.access"]
+        assert [r.status for r in access] == [500]
+        # The traceback is logged once, by the exception handler.
+        assert [r.message for r in caplog.records if r.exc_info] == [
+            "Unhandled exception on /boom/bug"
+        ]
+
+    def test_a_dependency_failure_keeps_its_code_but_not_its_message(
+        self, raising, caplog
+    ):
+        caplog.set_level(logging.WARNING)
+        response = raising.get("/boom/storage")
+
+        assert response.status_code == 502
+        assert response.json()["code"] == "storage_error"
+        assert "/srv/blobs" not in response.text
+        assert "parsed/x" not in response.text
+        assert "Failed to read /srv/blobs/x" in caplog.text
+
+
+class TestReadiness:
+    """Unauthenticated, so it says which component failed but not why."""
+
+    def test_the_reason_is_logged_not_returned(self, client, caplog):
+        async def failing() -> tuple[bool, str]:
+            return False, "AccessDenied: bucket acme-calls"
+
+        caplog.set_level(logging.WARNING)
+        client.app.state.blob_store.health = failing
+        response = client.get("/health/ready")
+
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "unhealthy"
+        assert body["components"] == {
+            "database": {"ok": True},
+            "storage": {"ok": False},
+            "engine": {"ok": True},
+        }
+        assert "acme-calls" not in response.text
+        assert "acme-calls" in caplog.text
+
+    def test_nothing_about_the_deployment_is_returned(self, client, settings):
+        for path in ("/health/ready", "/health", "/"):
+            body = client.get(path).text
+            assert str(settings.storage_local_path) not in body
+            assert "environment" not in body
+
+
+class TestBodyLimit:
+    """The limit applies to the bytes received, before auth and parsing."""
+
+    LIMIT = 1000 + BODY_OVERHEAD_BYTES
+
+    @pytest.fixture
+    def small(self, settings):
+        limited = settings.model_copy(
+            update={
+                "max_upload_bytes": 1000,
+                "auth_enabled": True,
+                "api_keys": ["cs_test_admin_key_00000000000:admin"],
+            }
+        )
+        with TestClient(create_app(limited)) as client:
+            yield client
+
+    @staticmethod
+    def _multipart(size: int) -> tuple[bytes, dict[str, str]]:
+        head = (
+            b'--zz\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="a.txt"\r\n\r\n'
+        )
+        tail = b"\r\n--zz--\r\n"
+        body = head + b"a" * (size - len(head) - len(tail)) + tail
+        return body, {"Content-Type": "multipart/form-data; boundary=zz"}
+
+    @staticmethod
+    def _json(size: int) -> tuple[bytes, dict[str, str]]:
+        head, tail = b'{"title":"t","transcript":"', b'"}'
+        body = head + b"a" * (size - len(head) - len(tail)) + tail
+        return body, {"Content-Type": "application/json"}
+
+    @pytest.mark.parametrize("chunked", [False, True], ids=["declared", "chunked"])
+    @pytest.mark.parametrize(
+        ("path", "build"),
+        [("/api/v1/calls", _json), ("/api/v1/calls/upload", _multipart)],
+        ids=["json", "multipart"],
+    )
+    def test_the_boundary_is_exact(self, small, path, build, chunked):
+        def post(size: int):
+            body, headers = build(size)
+            chunks = (body[i : i + 65536] for i in range(0, len(body), 65536))
+            return small.post(
+                path, content=chunks if chunked else body, headers=headers | ORIGIN
+            )
+
+        # At the limit the body is read, and the missing key decides.
+        assert post(self.LIMIT).status_code == 401
+
+        response = post(self.LIMIT + 1)
+        assert response.status_code == 413
+        body = response.json()
+        assert body["code"] == "payload_too_large"
+        assert body["context"] == {"max_bytes": self.LIMIT}
+        assert body["request_id"] == response.headers["X-Request-ID"]
+        assert response.headers["Access-Control-Allow-Origin"] == ORIGIN["Origin"]
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_a_transcript_at_the_upload_limit_is_accepted(self, small):
+        """The framing around a file must not count against the file."""
+        response = small.post(
+            "/api/v1/calls/upload",
+            files={"file": ("a.txt", b"Rep: Hi.\nProspect: Hi.".ljust(1000))},
+            data={"title": "t" * 200},
+            headers={"X-API-Key": "cs_test_admin_key_00000000000"},
+        )
+        assert response.status_code == 201

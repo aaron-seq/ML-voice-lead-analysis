@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,15 @@ class TestApiKeyRegistry:
         with pytest.raises(ValueError, match="Unknown role"):
             ApiKeyRegistry([f"{VALID_KEY}:wizard"])
 
+    def test_a_malformed_key_list_is_refused_without_repeating_it(self):
+        first, second = f"cs_{'a' * 30}", f"cs_{'b' * 30}"
+        with pytest.raises(ValueError, match="Unknown role") as exc:
+            ApiKeyRegistry([f"{first}:admin;{second}:viewer"])
+        # As printed at startup, chained exceptions included.
+        printed = "".join(traceback.format_exception(exc.value)).lower()
+        assert "a" * 8 not in printed
+        assert "b" * 8 not in printed
+
     def test_repr_does_not_leak_key_material(self):
         registry = ApiKeyRegistry([f"{VALID_KEY}:admin"])
         assert VALID_KEY not in repr(registry)
@@ -75,29 +85,30 @@ class TestRoles:
 
 
 class TestRateLimiter:
-    def test_allows_traffic_under_the_limit(self):
+    async def test_allows_traffic_under_the_limit(self):
         limiter = SlidingWindowRateLimiter(5)
         for _ in range(5):
-            limiter.check("p")
+            await limiter.check("p")
 
-    def test_blocks_traffic_over_the_limit(self):
+    async def test_blocks_traffic_over_the_limit(self):
         limiter = SlidingWindowRateLimiter(3)
         for _ in range(3):
-            limiter.check("p")
+            await limiter.check("p")
         with pytest.raises(RateLimitError) as exc:
-            limiter.check("p")
-        assert exc.value.context["retry_after_seconds"] >= 1
+            await limiter.check("p")
+        # A client that waits this long is let in, so it is rounded up.
+        assert exc.value.context["retry_after_seconds"] == 60
 
-    def test_budgets_are_per_principal(self):
+    async def test_budgets_are_per_principal(self):
         limiter = SlidingWindowRateLimiter(2)
-        limiter.check("alice")
-        limiter.check("alice")
-        limiter.check("bob")  # must not be affected by alice
+        await limiter.check("alice")
+        await limiter.check("alice")
+        await limiter.check("bob")  # must not be affected by alice
 
-    def test_zero_disables_limiting(self):
+    async def test_zero_disables_limiting(self):
         limiter = SlidingWindowRateLimiter(0)
         for _ in range(500):
-            limiter.check("p")
+            await limiter.check("p")
 
 
 class TestSettingsInvariants:
@@ -166,6 +177,15 @@ class TestSettingsInvariants:
         """Otherwise the API would lock everyone out silently."""
         with pytest.raises(ValueError, match="API_KEYS"):
             Settings(environment=Environment.LOCAL, auth_enabled=True, api_keys=[])
+
+    def test_a_shared_rate_limit_needs_postgres(self):
+        """SQLite would accept the setting and fall back on every request."""
+        with pytest.raises(ValueError, match="PostgreSQL DATABASE_URL"):
+            Settings(rate_limit_backend="postgres", database_url="sqlite+aiosqlite:///x")
+        shared = Settings(
+            rate_limit_backend="postgres", database_url="postgresql+asyncpg://h/d"
+        )
+        assert shared.rate_limit_backend == "postgres"
 
     def test_docs_are_disabled_in_production(self):
         settings = Settings(

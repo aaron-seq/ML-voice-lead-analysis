@@ -50,8 +50,8 @@ switch to WebVTT, SRT or AWS Transcribe JSON. See
 
 **Counters are per worker process.** With 4 workers, a single load-balanced
 scrape sees roughly a quarter of the traffic. Scrape each worker as its own
-target, or accept that absolute totals are per-instance. The same applies to the
-rate limiter. A shared Redis-backed implementation is on the roadmap.
+target, or accept that absolute totals are per-instance. The rate limiter is per
+worker too, unless `RATE_LIMIT_BACKEND=postgres`.
 
 A useful starting alert set:
 
@@ -147,6 +147,7 @@ Rough guidance:
 | `/health/ready` 503, database unhealthy | DB unreachable | Check connectivity; the API still serves cached reads but writes fail |
 | `/health/ready` 503, storage unhealthy | Disk full or S3 denied | Ingestion fails; existing analyses still readable from the database |
 | Calls stuck in `failed` | Unparseable transcripts | `error` on the record explains why; the raw blob is retained for re-analysis |
-| Rising 429s | Rate limit reached | Raise `RATE_LIMIT_PER_MINUTE`, remembering it is per process |
+| Rising 429s | Rate limit reached | Raise `RATE_LIMIT_PER_MINUTE` |
+| `Shared rate limit unavailable` in the log | The limiter's database check failed or took over 2 s | Each worker limits on its own until it recovers |
 | `/metrics` returns 404 | `METRICS_ENABLED=false` | Intended behaviour; set it to `true` |
 | Metrics totals look low | Per-worker counters | Scrape each worker, or expect `total / workers` |

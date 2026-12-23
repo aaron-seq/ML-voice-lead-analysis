@@ -16,18 +16,28 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.exceptions import ExceptionMiddleware
 
 from app.analysis.engine import AnalysisEngine
-from app.api.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.api.middleware import (
+    BodyLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.api.routers import analytics, calls, system
 from app.core.config import Environment, Settings, get_settings
 from app.core.errors import CallSenseError
 from app.core.logging import configure_logging
+from app.core.rate_limit import PostgresRateLimiter
 from app.core.security import ApiKeyRegistry, SlidingWindowRateLimiter
 from app.db.session import create_schema, dispose_engine, init_engine
 from app.storage.base import build_store
 
 logger = logging.getLogger(__name__)
+
+# Room in a request body for what surrounds the transcript: multipart framing
+# and form fields, or JSON escaping.
+BODY_OVERHEAD_BYTES = 1024 * 1024
 
 DESCRIPTION = """
 Call intelligence for sales teams: turn recorded sales conversations into
@@ -59,7 +69,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.blob_store = build_store(settings)
         app.state.engine = AnalysisEngine.from_settings(settings)
         app.state.api_keys = ApiKeyRegistry(settings.api_keys)
-        app.state.rate_limiter = SlidingWindowRateLimiter(
+        shared_limiter: PostgresRateLimiter | None = None
+        if settings.rate_limit_backend == "postgres":
+            shared_limiter = PostgresRateLimiter(
+                settings.rate_limit_per_minute, settings.database_url
+            )
+            await shared_limiter.create_table()
+        app.state.rate_limiter = shared_limiter or SlidingWindowRateLimiter(
             settings.rate_limit_per_minute
         )
 
@@ -78,6 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.info("Startup complete")
         yield
 
+        if shared_limiter:
+            await shared_limiter.close()
         await dispose_engine()
         logger.info("Shutdown complete")
 
@@ -118,8 +136,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _register_middleware(app: FastAPI, settings: Settings) -> None:
-    # Order matters: Starlette applies these outermost-first, so the request
-    # context is established before anything else can log.
+    # Order matters: the last one added is the outermost, so the request context
+    # is established before anything else can log.
+    app.add_middleware(
+        BodyLimitMiddleware, max_bytes=settings.max_upload_bytes + BODY_OVERHEAD_BYTES
+    )
+    # Starlette runs the handler for ``Exception`` outside every middleware, so
+    # its 500 would skip the metrics, the access log and the headers below.
+    # Running the same handlers in here as well turns it into a normal response.
+    app.add_middleware(ExceptionMiddleware, handlers=app.exception_handlers)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
@@ -128,7 +153,7 @@ def _register_middleware(app: FastAPI, settings: Settings) -> None:
         allow_credentials=False,  # auth is a header, not a cookie
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
-        expose_headers=["X-Request-ID", "Server-Timing"],
+        expose_headers=["X-Request-ID", "Server-Timing", "X-Export-Truncated"],
         max_age=600,
     )
     app.add_middleware(
@@ -145,10 +170,15 @@ def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(CallSenseError)
     async def handle_domain_error(request: Request, exc: CallSenseError):
         payload = exc.to_dict()
-        payload["request_id"] = _request_id(request)
-
         if exc.status_code >= 500:
+            # The message can hold a path, a bucket or a driver error. The code
+            # says which dependency failed; the log has the rest.
             logger.exception("Unhandled domain error: %s", exc.message)
+            payload = {
+                "code": exc.code,
+                "message": "The server could not complete the request.",
+            }
+        payload["request_id"] = _request_id(request)
 
         headers = {}
         retry_after = exc.context.get("retry_after_seconds")

@@ -44,6 +44,7 @@ server log line for that request — quote it in bug reports.
 | `unauthenticated` | 401 | Missing or invalid API key |
 | `forbidden` | 403 | Role too low; `context` names the required role |
 | `not_found` | 404 | No such call |
+| `payload_too_large` | 413 | Request body over `MAX_UPLOAD_BYTES` plus 1 MB |
 | `rate_limited` | 429 | Budget exceeded; honour `Retry-After` |
 | `storage_error` | 502 | Blob storage unreachable |
 
@@ -132,8 +133,7 @@ The format is detected from the content, not the file name.
 ### `POST /api/v1/calls/upload`  *(analyst)*
 
 Multipart upload. Fields: `file` (required), `title`, `owner`, `tags`
-(comma-separated). Title is derived from the filename when omitted. The body is
-read with an enforced size cap rather than trusting `Content-Length`.
+(comma-separated). Title is derived from the filename when omitted.
 
 ```bash
 curl -X POST localhost:8000/api/v1/calls/upload \
@@ -249,11 +249,12 @@ should move to a normalised signals table — see [ROADMAP.md](ROADMAP.md).
 ### `GET /api/v1/export/calls.csv`  *(analyst)*
 
 One row per call, flattened for a spreadsheet or CRM import. Accepts `band`,
-`owner`, `min_score`, `created_after`. Audited.
+`owner`, `min_score`, `created_after`. Audited. Text a spreadsheet would run as
+a formula gets a leading `'`.
 
 Capped at 10,000 rows, newest first, because every row carries its full
-analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`
-— narrow the filters and export again rather than assuming you have everything.
+analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`:
+narrow the filters and export again.
 
 ### `GET /api/v1/audit`  *(admin)*
 

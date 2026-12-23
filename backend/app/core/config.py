@@ -13,9 +13,9 @@ import json
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -138,6 +138,7 @@ class Settings(EngineSettings):
     rate_limit_per_minute: int = Field(
         120, description="Per-principal request budget. 0 disables limiting."
     )
+    rate_limit_backend: Literal["memory", "postgres"] = "memory"
 
     # -- Observability ----------------------------------------------------
     log_level: str = "INFO"
@@ -169,6 +170,14 @@ class Settings(EngineSettings):
             if stripped.startswith("["):
                 return json.loads(stripped)
             return [item.strip() for item in stripped.split(",") if item.strip()]
+        return value
+
+    @field_validator("rate_limit_backend")
+    @classmethod
+    def _shared_limit_needs_postgres(cls, value: str, info: ValidationInfo) -> str:
+        url = info.data.get("database_url", "")
+        if value == "postgres" and not url.startswith("postgresql"):
+            raise ValueError("'postgres' needs a PostgreSQL DATABASE_URL")
         return value
 
     @field_validator("log_format")

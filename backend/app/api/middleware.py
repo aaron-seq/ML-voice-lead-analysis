@@ -1,4 +1,5 @@
-"""HTTP middleware: request correlation, access logging, security headers."""
+"""HTTP middleware: request correlation, access logging, security headers and
+the request body limit."""
 
 from __future__ import annotations
 
@@ -6,10 +7,13 @@ import logging
 import time
 import uuid
 
+from starlette.datastructures import Headers
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.errors import PayloadTooLargeError
 from app.core.logging import principal_var, request_id_var
 from app.core.metrics import record_request
 
@@ -120,3 +124,49 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "max-age=31536000; includeSubDomains",
             )
         return response
+
+
+class BodyLimitMiddleware:
+    """Bound the request body before anything parses it.
+
+    FastAPI reads and parses the whole body before a route or its dependencies
+    run, so a size check inside a route comes too late to bound what is held.
+    Plain ASGI, because the limit has to apply to the stream itself.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self._max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        too_large = PayloadTooLargeError(
+            "Request body exceeds the maximum size", max_bytes=self._max_bytes
+        )
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdecimal() and int(declared) > self._max_bytes:
+            raise too_large
+
+        # A chunked request declares no length, so the bytes are counted too.
+        received = 0
+
+        async def counted_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > self._max_bytes:
+                raise too_large
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            # FastAPI answers any error while reading the body with its own 400.
+            # Drop that, so the raise below decides the response.
+            if received <= self._max_bytes:
+                await send(message)
+
+        await self.app(scope, counted_receive, guarded_send)
+        if received > self._max_bytes:
+            raise too_large

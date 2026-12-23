@@ -7,7 +7,7 @@
 | Authentication | Static API keys, SHA-256 hashed in memory, compared with `hmac.compare_digest` |
 | Authorisation | Three ordered roles: viewer < analyst < admin |
 | Rate limiting | Per-principal sliding window, 120 req/min default |
-| Input validation | Pydantic on every request; upload size capped by reading the stream, not trusting `Content-Length` |
+| Input validation | Request bodies bounded before parsing, declared or chunked; Pydantic on every request |
 | SQL injection | Parameterised queries throughout; `sort_by` restricted to an allowlist |
 | Path traversal | Blob keys are derived server-side from validated call IDs, regex-restricted, and re-checked against the storage root after resolution |
 | Transport headers | CSP, `X-Frame-Options: DENY`, nosniff, referrer policy; HSTS in staging/production |
@@ -28,8 +28,8 @@ Be clear-eyed about this before deploying.
   SSO/OIDC is Phase 4 on the [roadmap](ROADMAP.md).
 - **No encryption at rest** beyond what your database and object store provide.
   S3 writes use SSE-S3; SQLite files are not encrypted.
-- **Rate limiting is per process.** With N workers the effective limit is N×.
-  A shared Redis limiter is on the roadmap.
+- **Rate limiting is per process by default**, so N workers allow N× the limit.
+  `RATE_LIMIT_BACKEND=postgres` [shares one](adr/0007-shared-rate-limit-in-postgresql.md).
 - **No PII detection or redaction.** Transcripts are stored as supplied. If your
   calls contain card numbers or health information, that data lands in your
   database unmodified.
