@@ -222,11 +222,12 @@ should move to a normalised signals table — see [ROADMAP.md](ROADMAP.md).
 ### `GET /api/v1/export/calls.csv`  *(analyst)*
 
 One row per call, flattened for a spreadsheet or CRM import. Accepts `band`,
-`owner`, `min_score`, `created_after`. Audited.
+`owner`, `min_score`, `created_after`. Audited. Text a spreadsheet would run as
+a formula gets a leading `'`.
 
 Capped at 10,000 rows, newest first, because every row carries its full
-analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`
-— narrow the filters and export again rather than assuming you have everything.
+analysis JSON. When the cap is hit the response sets `X-Export-Truncated: true`:
+narrow the filters and export again.
 
 ### `GET /api/v1/audit`  *(admin)*
 

@@ -144,7 +144,7 @@ def _register_middleware(app: FastAPI, settings: Settings) -> None:
         allow_credentials=False,  # auth is a header, not a cookie
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "X-Request-ID"],
-        expose_headers=["X-Request-ID", "Server-Timing"],
+        expose_headers=["X-Request-ID", "Server-Timing", "X-Export-Truncated"],
         max_age=600,
     )
     app.add_middleware(

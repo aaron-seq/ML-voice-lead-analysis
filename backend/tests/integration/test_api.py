@@ -6,6 +6,8 @@ Nothing is stubbed, so a passing run means the product actually works.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 
 import pytest
@@ -263,6 +265,64 @@ class TestExport:
         client.get(f"{API}/export/calls.csv")
         actions = [e["action"] for e in client.get(f"{API}/audit").json()]
         assert "export.csv" in actions
+
+    def test_the_audit_entry_says_what_was_exported(self, client):
+        client.get(
+            f"{API}/export/calls.csv",
+            params={
+                "band": "hot", "owner": "alice", "min_score": 70,
+                "created_after": "2026-01-01T00:00:00Z",
+            },
+        )
+        detail = client.get(f"{API}/audit").json()[0]["detail"]
+        assert detail["filtered_by_band"] == ["hot"]
+        assert detail["owner"] == "alice"
+        assert detail["min_score"] == 70
+        assert detail["created_after"] == "2026-01-01T00:00:00+00:00"
+
+    @pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r"])
+    def test_text_cells_cannot_become_formulas(self, client, prefix):
+        call_id = create_call(client, title="x", owner="x")["id"]
+        # PATCH stores the text as given, without the clean-up ingestion does.
+        value = f'{prefix}HYPERLINK("http://x.test","open")'
+        client.patch(f"{API}/calls/{call_id}", json={"title": value, "owner": value})
+
+        export = client.get(f"{API}/export/calls.csv").text
+        row = next(csv.DictReader(io.StringIO(export, newline="")))
+        assert row["title"] == f"'{value}"
+        assert row["owner"] == f"'{value}"
+
+    def test_numbers_and_ordinary_text_are_exported_unchanged(self, client):
+        call = create_call(client, REJECTION_CALL, "Acme - renewal", owner="al-ice")
+        assert call["sentiment"] < 0, "the point is a number with a leading minus"
+
+        export = client.get(f"{API}/export/calls.csv").text
+        row = next(csv.DictReader(io.StringIO(export)))
+        assert float(row["sentiment"]) == call["sentiment"]
+        assert row["title"] == "Acme - renewal"
+        assert row["owner"] == "al-ice"
+
+    def test_a_superseded_rejection_is_exported(self, client):
+        """A reviewer working from the CSV has to see why a call that contains
+        a rejection was scored as a booking."""
+        create_call(
+            client,
+            "Rep: Shall we compare notes?\n"
+            "Prospect: The other vendor said we're not a fit for them.\n"
+            "Rep: Shall we book a demo?\n"
+            "Prospect: Yes, Tuesday works, send me the invite.\n",
+        )
+        row = next(csv.DictReader(io.StringIO(
+            client.get(f"{API}/export/calls.csv").text
+        )))
+        assert "not a fit" in row["superseded_rejection"]
+
+    def test_a_browser_may_read_the_truncation_header(self, client):
+        response = client.get(
+            f"{API}/export/calls.csv", headers={"Origin": "http://localhost:3000"}
+        )
+        exposed = response.headers["Access-Control-Expose-Headers"]
+        assert "X-Export-Truncated" in exposed
 
     def test_export_is_bounded_and_says_when_it_truncates(self, client, monkeypatch):
         """Each row carries a 20-50 KB analysis blob, so an unlimited export

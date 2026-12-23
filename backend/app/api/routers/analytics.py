@@ -34,8 +34,19 @@ CSV_COLUMNS = [
     "sentiment", "sentiment_trend", "duration_s", "word_count",
     "rep_talk_ratio", "prospect_talk_ratio",
     "signals", "objections", "unaddressed_objections", "risks",
-    "top_action", "headline",
+    "top_action", "headline", "superseded_rejection",
 ]
+
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _text(value: str) -> str:
+    """A cell a spreadsheet will show as text instead of running as a formula.
+
+    Titles, owners and quotes are whatever the caller or the prospect said.
+    Numbers must not come through here: a leading minus is legitimate there.
+    """
+    return f"'{value}" if value.startswith(_FORMULA_STARTS) else value
 
 
 @router.get(
@@ -93,6 +104,9 @@ async def export_csv(
             "rows": len(calls),
             "truncated": truncated,
             "filtered_by_band": [b.value for b in band or []],
+            "owner": owner,
+            "min_score": min_score,
+            "created_after": created_after.isoformat() if created_after else None,
         },
     )
 
@@ -103,9 +117,9 @@ async def export_csv(
     for call in calls:
         row = {
             "call_id": call.id,
-            "title": call.title,
+            "title": _text(call.title),
             "created_at": call.created_at.isoformat(),
-            "owner": call.owner or "",
+            "owner": _text(call.owner or ""),
             "status": call.status.value,
             "lead_score": call.lead_score if call.lead_score is not None else "",
             "lead_band": call.lead_band.value if call.lead_band else "",
@@ -116,6 +130,7 @@ async def export_csv(
         }
         analysis = call.analysis
         if analysis:
+            superseded = analysis.outcome.superseded_rejection
             unaddressed = [o for o in analysis.objections if not o.addressed]
             row.update({
                 "confidence": analysis.lead_score.confidence,
@@ -129,10 +144,11 @@ async def export_csv(
                     o.category.value for o in unaddressed
                 ),
                 "risks": "|".join(r.value for r in analysis.lead_score.risks),
-                "top_action": (
+                "top_action": _text(
                     analysis.next_actions[0].action if analysis.next_actions else ""
                 ),
-                "headline": analysis.summary.headline,
+                "headline": _text(analysis.summary.headline),
+                "superseded_rejection": _text(superseded.quote if superseded else ""),
             })
         writer.writerow(row)
 
