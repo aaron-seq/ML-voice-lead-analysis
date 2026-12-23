@@ -16,6 +16,7 @@ Supported:
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 from typing import Any
@@ -277,6 +278,21 @@ def parse_text(content: str) -> Transcript:
 # --------------------------------------------------------------------------
 
 
+def _decode(content: bytes) -> str:
+    """Bytes to text, honouring a byte-order mark. Never fails on a stray byte."""
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return content.decode("utf-16", errors="replace")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        # No valid multi-byte sequence at all means a Windows "ANSI" file, whose
+        # apostrophes and accents would otherwise be lost. Any other file is
+        # UTF-8 with damage: replacement characters are recoverable, a rejected
+        # transcript is not.
+        legacy = content.decode("utf-8", errors="ignore").isascii()
+        return content.decode("cp1252" if legacy else "utf-8", errors="replace")
+
+
 def parse_transcript(content: str | bytes, filename: str | None = None) -> Transcript:
     """Parse any supported transcript. Format is detected from content.
 
@@ -288,15 +304,8 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
         EmptyTranscriptError: Nothing usable after cleaning.
         UnsupportedFormatError: Content matched no known dialect.
     """
-    if isinstance(content, bytes):
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError:
-            # Never fail an upload on a stray byte; replacement characters are
-            # recoverable, a rejected transcript is not.
-            text = content.decode("utf-8", errors="replace")
-    else:
-        text = content
+    text = _decode(content) if isinstance(content, bytes) else content
+    text = text.removeprefix("\ufeff")
 
     if not text.strip():
         raise EmptyTranscriptError("Transcript is empty", filename=filename)

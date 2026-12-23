@@ -177,3 +177,34 @@ class TestNormalisation:
         transcript = parse_transcript("Rep: Hello.\nProspect: Hi there.")
         assert transcript.duration_s is None
         assert transcript.estimated_duration_s() > 0
+
+
+class TestEncodings:
+    """The same call must read the same however the file was saved."""
+
+    TEXT = "Rep: Is there budget?\nClient: We don\u2019t have it, désolée."
+    JSON = json.dumps({"segments": [
+        {"speaker": "Rep", "text": "Is there budget?"},
+        {"speaker": "Client", "text": "We don\u2019t have it, désolée."},
+    ]}, ensure_ascii=False)
+
+    @pytest.mark.parametrize("source", [TEXT, JSON], ids=["text", "json"])
+    @pytest.mark.parametrize(
+        "encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"]
+    )
+    def test_reads_the_same_in_every_encoding(self, source, encoding):
+        transcript = parse_transcript(source.encode(encoding))
+        assert transcript.segments[1].text == "We don\u2019t have it, désolée."
+        assert len(transcript.segments) == 2
+
+    def test_big_endian_utf16(self):
+        content = b"\xfe\xff" + self.JSON.encode("utf-16-be")
+        assert parse_transcript(content).segments[0].speaker == "Rep"
+
+    def test_byte_order_mark_in_text_input(self):
+        transcript = parse_transcript("\ufeff" + self.JSON)
+        assert transcript.source_format == "segments_json"
+
+    def test_damaged_utf8_is_still_read_as_utf8(self):
+        content = "Rep: Café?\nClient: Oui ".encode() + b"\xff"
+        assert parse_transcript(content).segments[0].text == "Café?"
