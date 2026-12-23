@@ -352,7 +352,7 @@ def _rationale(
     """Plain-English drivers, highest absolute impact first."""
     lines: list[str] = []
     if band is LeadBand.DISQUALIFIED:
-        lines.append("Disqualified: the prospect rejected the offering on this call.")
+        lines.append("Disqualified: the deal was turned down on this call.")
 
     ranked = sorted(components, key=lambda c: c.contribution, reverse=True)
     for component in ranked[:3]:

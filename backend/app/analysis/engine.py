@@ -109,10 +109,10 @@ class AnalysisEngine:
             # reviewer will see it, quoting the words that were overridden.
             overridden = call_outcome.superseded_rejection
             warnings.append(
-                f'The {overridden.role.value} said "{overridden.matched_phrase}" but '
-                "the prospect later agreed a concrete meeting, so the call is scored "
-                "on the meeting "
-                f'rather than disqualified. Worth a listen: "{overridden.quote}"'
+                f'The {overridden.role.value} said "{overridden.matched_phrase}", but '
+                "a day to meet was agreed later in the call, so the outcome is "
+                f"recorded as {call_outcome.label.value.replace('_', ' ')} instead of "
+                f'a rejection. Worth a listen: "{overridden.quote}"'
             )
 
         call_dynamics = dynamics_mod.analyse_dynamics(transcript)

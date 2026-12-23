@@ -326,7 +326,9 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     evidence: dict[str, list[Evidence]] = defaultdict(list)
 
     agreements = slot_agreements(transcript)
-    taken_back: list[Evidence] = []
+    said_at: dict[Position, Evidence] = {}
+    # (in the prospect's own words, phrase weight, evidence)
+    taken_back: list[tuple[bool, float, Evidence]] = []
     rejection_stands = False
 
     for seg in segments:
@@ -361,10 +363,13 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
                 matched_phrase=match.phrase,
             )
             evidence[label].append(found)
+            said_at[seg.index, match.start] = found
 
             if CallOutcomeLabel(label) in REJECTION_OUTCOMES:
                 if _is_taken_back(seg, match, agreements):
-                    taken_back.append(found)
+                    taken_back.append(
+                        (seg.role is SpeakerRole.PROSPECT, match.weight, found)
+                    )
                 else:
                     rejection_stands = True
 
@@ -376,6 +381,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
 
     best = max(scores, key=rank)
     superseded: Evidence | None = None
+    agreement: Evidence | None = None
     if taken_back and not rejection_stands:
         # Every rejection was reversed, so none may decide the call. What is
         # left always includes the booking that reversed them.
@@ -383,7 +389,18 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             (key for key in scores if CallOutcomeLabel(key) not in REJECTION_OUTCOMES),
             key=rank,
         )
-        superseded = taken_back[-1]
+        # Quote the prospect over the rep, then the plainest refusal: a closing
+        # "no thank you" must not hide the "not interested" before it.
+        superseded = max(taken_back, key=lambda item: item[:2])[2]
+        agreement = said_at[
+            agreements.get(superseded.speaker.lower(), max(agreements.values()))
+        ]
+
+    shown = evidence[best][:3]
+    if agreement is not None and agreement not in shown:
+        # It is why the call is not a rejection, so show it even when the label
+        # is another one or earlier matches crowd it out.
+        shown = [*shown[:2], agreement]
 
     total = sum(scores.values())
     # Confidence blends share-of-evidence with absolute strength, so a single
@@ -394,7 +411,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     return CallOutcome(
         label=CallOutcomeLabel(best),
         confidence=round(confidence, 3),
-        evidence=evidence[best][:3],
+        evidence=shown,
         superseded_rejection=superseded,
     )
 
@@ -506,7 +523,8 @@ def recommend_actions(
         actions.append(NextAction(
             action="Mark the lead closed-lost and record the disqualification reason",
             priority=ActionPriority.P2,
-            rationale="The prospect explicitly rejected the offering on this call.",
+            # Either side may have: a seller can decline the deal too.
+            rationale="The deal was explicitly turned down on this call.",
             due_within_hours=72,
         ))
         return actions

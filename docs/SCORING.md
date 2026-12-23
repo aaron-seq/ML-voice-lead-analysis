@@ -150,9 +150,10 @@ lexicon at all (as ordinary booking phrases). In the other direction, agreeing a
 day and then withdrawing it ("actually, Tuesday doesn't work") is only noticed
 if the prospect rejects the offering again.
 
-An override is never silent. `outcome.superseded_rejection` carries the
-rejection that was overridden, and the analysis adds a warning quoting it so a
-reviewer can listen to that part of the call.
+An override is never silent. `outcome.superseded_rejection` carries the most
+serious rejection that was overridden, in the prospect's own words if they said
+one, `outcome.evidence` includes the agreement that overrode it, and a warning
+quotes the rejection, says who said it and names the outcome recorded instead.
 
 ## Confidence
 

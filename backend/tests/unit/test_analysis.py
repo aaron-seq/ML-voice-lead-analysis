@@ -846,6 +846,53 @@ class TestSupersededRejection:
         warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
         assert warning.startswith('The rep said "not interested"')
 
+    def test_the_warning_names_the_outcome_the_call_actually_got(self, engine):
+        """A gatekeeper outranks a booking, so "scored on the meeting" was untrue
+        for a call that ended up as gatekeeper_only."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\n"
+            "Prospect: We're not interested. I'm not the right person anyway.\n"
+            "Rep: Could you point me to them on Tuesday?\n"
+            "Prospect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.GATEKEEPER_ONLY
+        warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
+        assert "gatekeeper only" in warning
+        assert "scored on the meeting" not in warning
+        assert any(e.matched_phrase == "tuesday works" for e in analysis.outcome.evidence)
+
+    def test_the_most_serious_rejection_is_the_one_quoted(self, engine):
+        """Quoting the last one let "no thank you" hide "not interested"."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\n"
+            "Prospect: We're not interested in this at all.\n"
+            "Rep: Can I send you a brochure?\nProspect: No thank you.\n"
+            "Rep: I know you said it's not a fit, but would ten minutes help?\n"
+            "Prospect: Oh, go on. Tuesday works.\n"
+        ))
+        superseded = analysis.outcome.superseded_rejection
+        assert superseded.matched_phrase == "not interested"
+        assert superseded.role is SpeakerRole.PROSPECT
+
+    def test_the_deciding_booking_is_always_in_the_evidence(self, engine):
+        analysis = analyse(engine, (
+            "Rep: I'd like to schedule a demo. I can send you an invite, a calendar "
+            "invite, whatever suits.\nProspect: We're not interested.\n"
+            "Rep: Shall I book it in anyway?\nProspect: Fine, Tuesday works.\n"
+        ))
+        evidence = analysis.outcome.evidence
+        assert len(evidence) == 3
+        assert evidence[-1].matched_phrase == "tuesday works"
+
+    def test_a_seller_declining_is_not_reported_as_the_prospect_rejecting(self, engine):
+        analysis = analyse(engine, (
+            "Prospect: We'd like to see it.\n"
+            "Rep: Honestly, you're not a fit for our enterprise plan.\n"
+        ))
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        said = [*analysis.lead_score.rationale, analysis.next_actions[0].rationale]
+        assert not any("prospect" in line and "rejected" in line for line in said)
+
 
 class TestObjectionsSettledByABooking:
     """A NEED or COMPETITOR objection at 0.85 or more disqualifies on its own,
