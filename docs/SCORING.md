@@ -253,7 +253,8 @@ timings. Full rationale in
 | `rep_talk_time_ratio` | Rep's share of attributed speaking **time** |
 | `rep_talk_seconds`, `prospect_talk_seconds` | Summed turn durations |
 | `longest_rep_monologue_s` | Longest uninterrupted rep stretch, in seconds |
-| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was |
+| `interruptions_by_rep` / `_by_prospect` | Times one side began speaking while the other was, backchannels aside |
+| `backchannels_by_rep` / `_by_prospect` | Short acknowledgements ("right", "mm-hm") over someone who kept talking |
 | `overtalk_seconds` | Total airtime with both parties speaking |
 | `rep_response_latency_s` / `prospect_…` | Mean silence before each side replies |
 | `rep_speech_rate_wpm` / `prospect_…` | Words per minute over time actually spent speaking |
@@ -264,17 +265,26 @@ timings. Full rationale in
 **Only two of these reach the score.** Talk-time ratio feeds the `engagement`
 component and monologue length feeds the `rep_monologue` risk, because both
 have published associations with call outcomes. The rest — interruptions,
-latency, speech rate, dead air, trajectory — are reported and charted but carry
+backchannels, latency, speech rate, dead air, trajectory — are reported and charted but carry
 no weight. There is coaching guidance for them and no outcome study, and this
 project has no labelled conversion data to calibrate against
 ([ADR 0003](adr/0003-explainable-rubric-over-learned-model.md)). Giving them
 weights would invent precision.
 
-Two honest limits:
+Honest limits:
 
-- **Interruptions cannot tell intent.** A rep talking over a prospect to close
-  and a rep saying "mm-hm" in agreement are the same overlap. That ambiguity is
-  why the number is displayed, not scored.
+- **Interruptions are told apart from backchannels by rule, not by intent.** An
+  overlap is a backchannel only if it lasts at most 2 seconds, consists entirely
+  of words in the `BACKCHANNELS` list in `lexicons.py`, and leaves the other
+  person talking: they outlast it or speak next. Everything else is an
+  interruption, including "right, but let me stop you there". Neither is scored.
+- **Backchannel counts are a minimum.** Only overlapping speech is counted, so an
+  export that gives each speaker separate, abutting cues shows none. Diarisers
+  are at their weakest on short overlapping words. And transcript cleaning
+  removes "um", "uh" and "mmhmm" before analysis, so a cue holding nothing else
+  counts as neither. "Mm-hmm", "mhm" and "uh-huh" survive and are counted.
+- **Analyses from before engine 1.3.0** have no backchannel count, and their
+  interruption counts include them. Re-analyse the call to separate the two.
 - **`prospect_share_by_third` is the useful one.** A prospect whose share climbs
   from 20% to 55% warmed up; one who falls from 50% to 10% disengaged. Both
   average to an unremarkable 35%, which is all a single talk ratio would show.

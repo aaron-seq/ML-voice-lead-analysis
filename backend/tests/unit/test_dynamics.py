@@ -458,3 +458,147 @@ class TestDeadAirCountsEverySpeaker:
             ("00:00:15.000", "00:00:20.000", f"Rep: {self.LINE}"),
         )
         assert result.dead_air_ratio == pytest.approx(0.25)
+
+
+class TestBackchannels:
+    """Issue #39: "mm-hm" over someone who carries on is listening, and cutting
+    them off is not. Both overlap, so duration, a closed word list and who kept
+    the floor have to separate them."""
+
+    LONG = "Our biggest problem is really all of the manual work involved in this"
+
+    def overlap(self, text: str, start: str = "00:00:04.000",
+                end: str = "00:00:05.000", over: str = "Prospect",
+                by: str = "Rep"):
+        """``by`` says ``text`` during a ten-second turn by ``over``."""
+        return analyse(
+            ("00:00:00.000", "00:00:10.000", f"{over}: {self.LONG}"),
+            (start, end, f"{by}: {text}"),
+            ("00:00:12.000", "00:00:18.000", f"{by}: {self.LONG}"),
+        )
+
+    @pytest.mark.parametrize("text", [
+        "Right.", "Yeah, yeah.", "Mm-hmm.", "Mhm", "Uh-huh.", "Got it.",
+        "Sure, makes sense.", "Yeah, exactly.", "Of course.",
+    ])
+    def test_an_acknowledgement_is_not_an_interruption(self, text):
+        result = self.overlap(text)
+        assert result.backchannels_by_rep == 1
+        assert result.interruptions_by_rep == 0
+        assert result.backchannels_by_prospect == 0
+
+    def test_the_prospect_can_backchannel_too(self):
+        result = self.overlap("Right, okay.", over="Rep", by="Prospect")
+        assert result.backchannels_by_prospect == 1
+        assert result.interruptions_by_prospect == 0
+        assert result.backchannels_by_rep == 0
+
+    @pytest.mark.parametrize("text", [
+        "Right, but", "No, no.", "Wait.", "Sorry, can I", "How much?",
+    ])
+    def test_other_short_utterances_are_still_interruptions(self, text):
+        """The list is closed: anything it does not know is not excused."""
+        result = self.overlap(text)
+        assert result.interruptions_by_rep == 1
+        assert result.backchannels_by_rep == 0
+
+    def test_a_long_turn_that_opens_with_right_is_an_interruption(self):
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Prospect: {self.LONG}"),
+            ("00:00:08.000", "00:00:14.000",
+             "Rep: Right, but let me stop you there for a second."),
+            ("00:00:15.000", "00:00:18.000", "Prospect: Okay, go on then."),
+        )
+        assert result.interruptions_by_rep == 1
+        assert result.backchannels_by_rep == 0
+
+    def test_a_drawn_out_acknowledgement_is_an_interruption(self):
+        assert self.overlap(
+            "Yeah yeah yeah yeah", end="00:00:07.500"
+        ).interruptions_by_rep == 1
+
+    def test_taking_the_floor_is_an_interruption_whatever_was_said(self):
+        """The prospect stopped and never came back to their point."""
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Prospect: {self.LONG}"),
+            ("00:00:09.000", "00:00:10.500", "Rep: Right, okay."),
+            ("00:00:10.600", "00:00:20.000", f"Rep: {self.LONG}"),
+            ("00:00:21.000", "00:00:24.000", "Prospect: I see what you mean."),
+        )
+        assert result.interruptions_by_rep == 1
+        assert result.backchannels_by_rep == 0
+
+    def test_the_floor_is_kept_when_the_speaker_carries_on_in_the_next_cue(self):
+        """Subtitle cues end mid-monologue, so the acknowledgement can outlast
+        the cue it overlaps without having taken the floor."""
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Prospect: {self.LONG}"),
+            ("00:00:09.500", "00:00:10.400", "Rep: Right."),
+            ("00:00:10.200", "00:00:20.000", f"Prospect: {self.LONG}"),
+        )
+        assert result.backchannels_by_rep == 1
+        assert result.interruptions_by_rep == 0
+
+    def test_separate_acknowledgements_in_one_long_turn_stay_separate(self):
+        """Joining them made one 25-second "turn" by the rep out of two words,
+        and charged the rep with that much talk time."""
+        result = analyse(
+            ("00:00:00.000", "00:00:40.000", f"Prospect: {self.LONG}"),
+            ("00:00:05.000", "00:00:05.500", "Rep: Right."),
+            ("00:00:18.000", "00:00:18.500", "Rep: Yeah."),
+            ("00:00:29.500", "00:00:30.000", "Rep: Got it."),
+            ("00:00:42.000", "00:00:46.000", "Rep: So what happens next?"),
+        )
+        assert result.backchannels_by_rep == 3
+        assert result.interruptions_by_rep == 0
+        assert result.rep_talk_seconds == pytest.approx(5.5)
+        assert result.overtalk_seconds == pytest.approx(1.5)
+
+    def test_talking_over_two_people_at_once_is_one_event(self):
+        result = analyse(
+            ("00:00:00.000", "00:00:10.000", f"Prospect: {self.LONG}"),
+            ("00:00:03.000", "00:00:12.000", f"Customer 2: {self.LONG}"),
+            ("00:00:06.000", "00:00:07.000", "Rep: Right."),
+            ("00:00:08.000", "00:00:16.000", f"Rep: {self.LONG}"),
+        )
+        assert result.backchannels_by_rep == 1
+        assert result.interruptions_by_rep == 1
+
+    @pytest.mark.parametrize("text", ["Mmhmm.", "Mmhmm", "Um."])
+    def test_a_sound_removed_by_cleaning_counts_as_neither(self, text):
+        """Transcript cleaning strips "um" and "mmhmm" before this runs, so all
+        that can be left is punctuation. No words is no evidence either way."""
+        result = self.overlap(text)
+        assert result.backchannels_by_rep == 0
+        assert result.interruptions_by_rep == 0
+
+    def test_backchannels_are_none_when_not_measured(self):
+        untimed = analyse_dynamics(infer_roles(
+            parse_transcript("Rep: Hello there.\nProspect: We have budget.")
+        ))
+        assert untimed.backchannels_by_rep is None
+
+        no_roles = analyse(
+            ("00:00:00.000", "00:00:10.000", f"spk_0: {self.LONG}"),
+            ("00:00:04.000", "00:00:05.000", "spk_1: Right."),
+            ("00:00:11.000", "00:00:20.000", f"spk_2: {self.LONG}"),
+            ("00:00:21.000", "00:00:30.000", f"spk_1: {self.LONG}"),
+        )
+        assert no_roles.available is True
+        assert no_roles.backchannels_by_rep is None
+        assert no_roles.interruptions_by_rep is None
+
+    def test_the_interruption_note_leaves_acknowledgements_out(self):
+        def call(*said: str):
+            cues = []
+            for i, text in enumerate(said):
+                cues += [
+                    (f"00:0{i}:00.000", f"00:0{i}:20.000", f"Prospect: {self.LONG}"),
+                    (f"00:0{i}:10.000", f"00:0{i}:11.000", f"Rep: {text}"),
+                ]
+            return " ".join(describe(analyse(*cues)))
+
+        assert "over the prospect" not in call("Right.", "Yeah.", "Mhm.", "Sure.")
+        cut_in = call("Hang on.", "Wait, no.", "But the price", "Right.")
+        assert "over the prospect 3 times" in cut_in
+        assert "acknowledgement" in cut_in

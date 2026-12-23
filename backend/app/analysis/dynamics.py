@@ -18,7 +18,8 @@ So this module computes, from timings only:
 
 * talk time per role, and the resulting time-based talk ratio
 * the longest uninterrupted stretch by the rep, in seconds
-* interruptions and overtalk, from genuinely overlapping turns
+* interruptions and overtalk, from genuinely overlapping turns, with short
+  acknowledgements ("mm-hm", "right") counted apart from interruptions
 * response latency -- how long each side waits before replying
 * speech rate in words per minute, per role
 * dead air, as the share of the call nobody was speaking
@@ -44,10 +45,13 @@ practice are untimed plain text.
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import pairwise
 
 from app.analysis.diarization import MAX_UNATTRIBUTED_SHARE
+from app.analysis.lexicons import BACKCHANNELS
+from app.analysis.text import PhraseMatcher, tokenize
 from app.domain.models import (
     ConversationDynamics,
     SpeakerRole,
@@ -59,6 +63,12 @@ from app.domain.models import (
 # cue boundaries rather than two people genuinely talking over each other.
 # Subtitle timings are routinely quantised to 10ms and cues often abut exactly.
 _MIN_OVERLAP_S = 0.25
+
+# The longest an utterance can run and still be an acknowledgement. They are
+# typically well under this; the slack is for diarizers padding short cues.
+_MAX_BACKCHANNEL_S = 2.0
+
+_BACKCHANNEL_MATCHER = PhraseMatcher([(p, 1.0, None) for p in BACKCHANNELS])
 
 # A gap longer than this is not a turn-taking pause -- it is a hold, a mute, or
 # a transcript with a chunk missing. Including it would swamp the latency mean.
@@ -86,6 +96,7 @@ class Turn:
     start_s: float
     end_s: float
     word_count: int
+    text: str
 
     @property
     def duration_s(self) -> float:
@@ -103,6 +114,11 @@ def build_turns(transcript: Transcript) -> list[Turn]:
     "consecutive" cues from one speaker is only meaningful for cues that are
     adjacent in time, and the overlap scan stops at the first turn starting
     after the current one ends.
+
+    Two cues from one speaker stay separate turns when somebody else was talking
+    in the gap between them. That is what "right" and, ten seconds later, "yeah"
+    look like during one long cue from the other side; joined, they would be a
+    ten-second turn nobody took.
     """
     # Each timed segment is narrowed to a plain (start, end, segment) tuple as
     # it is collected, so the floats are non-optional from here on without an
@@ -117,15 +133,26 @@ def build_turns(transcript: Transcript) -> list[Turn]:
     # Without the key, a tie compares the segments, which raises TypeError.
     timed.sort(key=lambda cue: cue[:2])
     turns: list[Turn] = []
+    last_heard: dict[str, float] = {}  # latest end time per speaker so far
     for start_s, end_s, seg in timed:
-        if turns and turns[-1].speaker == seg.speaker:
-            previous = turns[-1]
+        previous = turns[-1] if turns else None
+        others_until = max(
+            (end for who, end in last_heard.items() if who != seg.speaker),
+            default=0.0,
+        )
+        last_heard[seg.speaker] = max(end_s, last_heard.get(seg.speaker, 0.0))
+        if (
+            previous is not None
+            and previous.speaker == seg.speaker
+            and min(start_s, others_until) - previous.end_s < _MIN_OVERLAP_S
+        ):
             turns[-1] = Turn(
                 role=previous.role,
                 speaker=previous.speaker,
                 start_s=previous.start_s,
                 end_s=max(previous.end_s, end_s),
                 word_count=previous.word_count + seg.word_count,
+                text=f"{previous.text} {seg.text}",
             )
             continue
         turns.append(
@@ -135,6 +162,7 @@ def build_turns(transcript: Transcript) -> list[Turn]:
                 start_s=start_s,
                 end_s=end_s,
                 word_count=seg.word_count,
+                text=seg.text,
             )
         )
     return turns
@@ -223,7 +251,7 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
     both_sides_known = bool(rep_turns and prospect_turns)
     split_is_sound = unattributed_share(transcript) <= MAX_UNATTRIBUTED_SHARE
 
-    interruptions_by_rep, interruptions_by_prospect, overtalk = _overlaps(turns)
+    interruptions, backchannels, overtalk = _overlaps(turns)
     rep_latency, prospect_latency = _latencies(turns)
 
     return ConversationDynamics(
@@ -245,9 +273,17 @@ def analyse_dynamics(transcript: Transcript) -> ConversationDynamics:
             else None
         ),
         turn_count=len(turns),
-        interruptions_by_rep=interruptions_by_rep if both_sides_known else None,
+        interruptions_by_rep=(
+            interruptions[SpeakerRole.REP] if both_sides_known else None
+        ),
         interruptions_by_prospect=(
-            interruptions_by_prospect if both_sides_known else None
+            interruptions[SpeakerRole.PROSPECT] if both_sides_known else None
+        ),
+        backchannels_by_rep=(
+            backchannels[SpeakerRole.REP] if both_sides_known else None
+        ),
+        backchannels_by_prospect=(
+            backchannels[SpeakerRole.PROSPECT] if both_sides_known else None
         ),
         overtalk_seconds=round(overtalk, 2),
         rep_speech_rate_wpm=_speech_rate(rep_turns),
@@ -277,23 +313,28 @@ def _airtime(turns: list[Turn]) -> float:
     return total
 
 
-def _overlaps(turns: list[Turn]) -> tuple[int, int, float]:
-    """Count interruptions and total overlapping airtime.
+def _overlaps(
+    turns: list[Turn],
+) -> tuple[Counter[SpeakerRole], Counter[SpeakerRole], float]:
+    """Interruptions and backchannels per role, and total overlapping airtime.
 
-    An interruption is attributed to whoever *started* speaking while the other
-    was still going, which is the only reading the timings support. Note the
-    asymmetry this cannot see: a rep who talks over a prospect to close a deal
-    and a rep who says "mm-hm" in agreement look identical here. That is why
-    this number is reported and not scored.
+    Each is attributed to whoever *started* speaking while the other side was
+    still going, which is the only reading the timings support, and counts once
+    however many people were being talked over. See ``_is_backchannel`` for how
+    the two are told apart. That is a judgement about words and turn order, not
+    intent, which is one reason neither number is scored.
     """
-    by_rep = 0
-    by_prospect = 0
+    interruptions: Counter[SpeakerRole] = Counter()
+    backchannels: Counter[SpeakerRole] = Counter()
     overtalk = 0.0
+
+    # Index of each turn that began over the other side -> the turns it was over.
+    talked_over: defaultdict[int, list[Turn]] = defaultdict(list)
 
     # Pairwise over a window rather than only adjacent turns: in a three-way
     # overlap the interrupting turn can start before the turn two back ends.
     for i, turn in enumerate(turns):
-        for other in turns[i + 1:]:
+        for j, other in enumerate(turns[i + 1:], start=i + 1):
             if other.start_s >= turn.end_s:
                 break  # turns are start-ordered, so nothing later overlaps
             overlap = min(turn.end_s, other.end_s) - other.start_s
@@ -302,12 +343,40 @@ def _overlaps(turns: list[Turn]) -> tuple[int, int, float]:
             overtalk += overlap
             if other.start_s == turn.start_s:
                 continue  # they started together, so neither cut in
-            if other.role is SpeakerRole.REP and turn.role is SpeakerRole.PROSPECT:
-                by_rep += 1
-            elif other.role is SpeakerRole.PROSPECT and turn.role is SpeakerRole.REP:
-                by_prospect += 1
+            if {turn.role, other.role} == {SpeakerRole.REP, SpeakerRole.PROSPECT}:
+                talked_over[j].append(turn)
 
-    return by_rep, by_prospect, overtalk
+    for j, held in talked_over.items():
+        if not any(ch.isalnum() for ch in turns[j].text):
+            # Transcript cleaning strips "um" and "mmhmm", leaving punctuation.
+            # A sound with no words is no evidence of either.
+            continue
+        following = turns[j + 1].speaker if j + 1 < len(turns) else None
+        counts = (
+            backchannels if _is_backchannel(turns[j], held, following)
+            else interruptions
+        )
+        counts[turns[j].role] += 1
+
+    return interruptions, backchannels, overtalk
+
+
+def _is_backchannel(turn: Turn, held: list[Turn], following: str | None) -> bool:
+    """Whether ``turn`` acknowledged the turns it overlapped or cut across them.
+
+    An acknowledgement is short, made only of listening words, and leaves the
+    other person talking: they outlast it, or theirs is the next turn. All three
+    have to hold, so anything doubtful counts as an interruption.
+    """
+    if turn.duration_s > _MAX_BACKCHANNEL_S:
+        return False
+    tokens = tokenize(turn.text)
+    acknowledging = sum(m.end - m.start for m in _BACKCHANNEL_MATCHER.find(tokens))
+    if not tokens or acknowledging < len(tokens):
+        return False
+    return any(
+        other.end_s >= turn.end_s or other.speaker == following for other in held
+    )
 
 
 def _latencies(turns: list[Turn]) -> tuple[float | None, float | None]:
@@ -426,7 +495,7 @@ def describe(dynamics: ConversationDynamics) -> list[str]:
     if (dynamics.interruptions_by_rep or 0) >= 3:
         notes.append(
             f"Rep started speaking over the prospect {dynamics.interruptions_by_rep} "
-            "times."
+            "times, not counting short acknowledgements like \"right\"."
         )
 
     thirds = dynamics.prospect_share_by_third

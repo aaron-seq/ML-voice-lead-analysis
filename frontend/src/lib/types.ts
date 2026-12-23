@@ -162,6 +162,12 @@ export interface ConversationDynamics {
   /** Null when either side is unknown. */
   interruptions_by_rep: number | null;
   interruptions_by_prospect: number | null;
+  /**
+   * "Right" or "mm-hm" over someone who kept talking. Also null in analyses from
+   * before engine 1.3.0, whose interruption counts include these.
+   */
+  backchannels_by_rep: number | null;
+  backchannels_by_prospect: number | null;
   overtalk_seconds: number;
   rep_speech_rate_wpm: number | null;
   prospect_speech_rate_wpm: number | null;

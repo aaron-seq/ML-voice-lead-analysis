@@ -112,6 +112,16 @@ export function ConversationDynamics({ dynamics }: { dynamics: Dynamics }) {
           </dd>
         </div>
         <div>
+          <dt>Backchannels</dt>
+          <dd>
+            {dynamics.backchannels_by_rep ?? '—'} by rep
+            <span className="muted">
+              {' / '}
+              {dynamics.backchannels_by_prospect ?? '—'} by prospect
+            </span>
+          </dd>
+        </div>
+        <div>
           <dt>Pause before replying</dt>
           <dd>
             {seconds(dynamics.rep_response_latency_s)} rep
@@ -140,6 +150,12 @@ export function ConversationDynamics({ dynamics }: { dynamics: Dynamics }) {
           <dd>{formatPercent(dynamics.dead_air_ratio)}</dd>
         </div>
       </dl>
+
+      <p className="muted small">
+        A backchannel is a short &ldquo;right&rdquo; or &ldquo;mm-hm&rdquo; over
+        someone who keeps talking: a sign of listening, so it is not counted as an
+        interruption. Neither affects the lead score.
+      </p>
 
       {dynamics.prospect_share_by_third && (
         <>

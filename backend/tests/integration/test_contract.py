@@ -56,7 +56,8 @@ UI_CONTRACT: dict[str, list[str]] = {
         "available", "unavailable_reason", "call_span_s", "rep_talk_seconds",
         "prospect_talk_seconds", "rep_talk_time_ratio",
         "longest_rep_monologue_s", "turn_count", "interruptions_by_rep",
-        "interruptions_by_prospect", "overtalk_seconds",
+        "interruptions_by_prospect", "backchannels_by_rep",
+        "backchannels_by_prospect", "overtalk_seconds",
         "rep_speech_rate_wpm", "prospect_speech_rate_wpm",
         "rep_response_latency_s", "prospect_response_latency_s",
         "dead_air_ratio", "prospect_share_by_third", "observations",
@@ -206,8 +207,11 @@ class TestUiContract:
             mode="json"
         )
         del stored["talk_metrics"]["roles_uncertain"]
+        del stored["dynamics"]["backchannels_by_rep"]
+        del stored["dynamics"]["backchannels_by_prospect"]
 
         restored = CallAnalysis.model_validate(stored)
+        assert restored.dynamics.backchannels_by_rep is None
         assert restored.talk_metrics.roles_uncertain is False
         assert restored.talk_metrics.rep_talk_ratio > 0
 
