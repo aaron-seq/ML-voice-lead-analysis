@@ -115,6 +115,23 @@ class TestCreateAndRead:
         assert response.status_code == 400
         assert response.json()["code"] == "unsupported_format"
 
+    def test_a_number_too_long_for_json_gets_a_plain_answer(self, client):
+        transcript = '{"segments": [{"text": "hi", "end": ' + "9" * 5000 + "}]}"
+        response = client.post(
+            f"{API}/calls/analyse", json={"transcript": transcript}
+        )
+        assert response.status_code == 400
+        assert response.json()["message"] == (
+            "Content looks like JSON but failed to parse: a number is too long"
+        )
+
+    def test_where_a_transcript_is_stored_is_not_returned(self, client, settings):
+        """It is a path on the server, or the name of a bucket."""
+        created = create_call(client)
+        fetched = client.get(f"{API}/calls/{created['id']}?include_transcript=true")
+        assert "source_uri" not in created.keys() | fetched.json().keys()
+        assert str(settings.storage_local_path) not in fetched.text
+
     def test_failed_ingest_still_leaves_a_recoverable_record(self, client):
         """A rejected upload must not vanish — the user needs to see why."""
         client.post(f"{API}/calls", json={"title": "bad", "transcript": "[inaudible]"})

@@ -98,7 +98,6 @@ class CallDetailResponse(BaseModel):
     updated_at: datetime
     status: AnalysisStatus
     source_format: str
-    source_uri: str | None = None
     lead_score: float | None = None
     lead_band: LeadBand | None = None
     outcome: CallOutcomeLabel | None = None

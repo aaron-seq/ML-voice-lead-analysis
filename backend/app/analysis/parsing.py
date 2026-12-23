@@ -607,7 +607,7 @@ def parse_transcript(content: str | bytes, filename: str | None = None) -> Trans
             payload = None
         except ValueError as exc:  # A number too long to convert.
             raise UnsupportedFormatError(
-                f"Content looks like JSON but failed to parse: {exc}",
+                "Content looks like JSON but failed to parse: a number is too long",
                 filename=filename,
             ) from exc
 
