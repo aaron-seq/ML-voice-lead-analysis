@@ -61,25 +61,21 @@ Add the dashboard's exact origin to `CORS_ORIGINS`. Wildcards like
 `CORS_ORIGIN_REGEX`.
 
 **401 with a key that should work.**
-Keys must be ≥ 16 characters and formatted `key:role` in `API_KEYS`. The server
-refuses to start with a shorter key.
+Send the key alone, without `:role`, in `X-API-Key`. The dashboard's key is
+`NEXT_PUBLIC_API_KEY`, which also needs a rebuild to change.
 
 **503 from `/health/ready`.**
-A dependency is down. The response body names which component and why.
+A dependency is down. The response body names the component; the log says why.
 
 ## Database
 
-**`no such table: calls`.**
-Tables are created at startup. If you pointed `DATABASE_URL` at a fresh
-database, restart the app.
+**500s with `no such table: calls` in the log.**
+The SQLite file was deleted while the server was running. Tables are created at
+startup, so restart it. Until then some responses can still show the old data.
 
-**Stale data after deleting the SQLite file.**
-A running server holds an open handle to the deleted inode and keeps serving the
-old database. Restart it.
-
-**Postgres connection failures.**
-Install the driver: `pip install -r requirements-postgres.txt`. The URL must use
-`postgresql+asyncpg://`, not `postgres://`.
+**`No module named 'asyncpg'` or `'psycopg'`, or `Can't load plugin`.**
+Install the driver: `pip install -r requirements-postgres.txt`. The URL must
+start with `postgresql+asyncpg://`, not `postgres://` or `postgresql://`.
 
 ## Frontend
 
@@ -87,20 +83,14 @@ Install the driver: `pip install -r requirements-postgres.txt`. The URL must use
 `next lint` was removed in Next 16. Linting runs `eslint .` against
 `eslint.config.mjs`. Use `npm run lint`.
 
-**ESLint crashes with `contextOrFilename.getFilename is not a function`.**
-That is `eslint-plugin-react` (bundled inside `eslint-config-next`) calling the
-pre-ESLint-10 rule API. This project does not use `eslint-config-next` for that
-reason — it configures `@next/eslint-plugin-next` and `typescript-eslint`
-directly. If you reintroduce `eslint-config-next`, pin ESLint to 9.x.
-
 **Build fails on a missing module.**
 Run `npm ci` from `frontend/`. If it persists, `rm -rf node_modules .next` and
 reinstall.
 
 **Type errors after changing the API.**
-`frontend/src/lib/types.ts` mirrors the backend contract.
-`backend/tests/integration/test_contract.py` fails when they diverge — read that
-failure first; it names the missing field.
+`frontend/src/lib/types.ts` mirrors the backend contract by hand; update it too.
+`backend/tests/integration/test_contract.py` does not read that file: it checks
+the API against its own list of the fields the dashboard uses.
 
 ## Getting help
 

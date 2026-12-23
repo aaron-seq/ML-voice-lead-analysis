@@ -9,9 +9,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Dependencies first so application edits do not invalidate the layer.
-COPY requirements.txt requirements-postgres.txt ./
-# Postgres driver included so the same image serves both SQLite and Postgres.
-RUN pip install --no-cache-dir -r requirements-postgres.txt
+COPY requirements.txt requirements-postgres.txt requirements-s3.txt ./
+# Every database and storage backend, so the environment alone selects one.
+RUN pip install --no-cache-dir -r requirements-postgres.txt -r requirements-s3.txt
 
 COPY app ./app
 

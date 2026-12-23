@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.config import Environment, Settings
+from app.core.config import Environment, Settings, default_data_dir
 from app.core.errors import (
     AuthenticationError,
     AuthorizationError,
@@ -106,6 +106,20 @@ class TestSettingsInvariants:
         assert settings.auth_enabled is False
         assert settings.database_url.startswith("sqlite")
 
+    def test_a_checkout_keeps_its_data_in_the_repository(self, tmp_path):
+        backend = tmp_path / "repo" / "backend"
+        backend.mkdir(parents=True)
+        (backend / "pyproject.toml").touch()
+        assert default_data_dir(backend) == tmp_path / "repo" / "data"
+
+    def test_an_installed_package_keeps_its_data_out_of_the_interpreter(
+        self, tmp_path, monkeypatch
+    ):
+        """`pip install ./backend` put the database in lib/python3.11/data."""
+        monkeypatch.chdir(tmp_path)
+        site_packages = tmp_path / "venv" / "lib" / "python3.11" / "site-packages"
+        assert default_data_dir(site_packages) == tmp_path / "data"
+
     def test_production_forces_auth_on(self):
         settings = Settings(
             environment=Environment.PRODUCTION,
@@ -120,6 +134,21 @@ class TestSettingsInvariants:
                 cors_origins=["*"],
                 api_keys=[f"{VALID_KEY}:admin"],
             )
+
+    @pytest.mark.parametrize("env", [
+        {"ENVIRONMENT": "production", "STORAGE_BACKEND": "s3"},
+        {"ENVIRONMENT": "production", "CORS_ORIGINS": "*"},
+        {"API_KEYS": f'["{VALID_KEY}:admin"'},  # malformed JSON
+    ])
+    def test_a_configuration_error_shows_no_part_of_a_key(self, monkeypatch, env):
+        """pydantic quotes the rejected input, whose tail was the API key."""
+        for name, value in {"API_KEYS": f"{VALID_KEY}:admin", **env}.items():
+            monkeypatch.setenv(name, value)
+        with pytest.raises(ValueError) as exc:
+            Settings(_env_file=None)
+        message = str(exc.value)
+        fragments = {VALID_KEY[i:i + 6] for i in range(len(VALID_KEY) - 5)}
+        assert not [f for f in fragments if f in message]
 
     def test_no_signing_secret_is_declared(self):
         """A setting that nothing reads is fabricated functionality.
@@ -223,6 +252,19 @@ class TestLocalBlobStore:
     async def test_traversal_keys_are_refused(self, store, key):
         with pytest.raises(StorageError):
             await store.put(key, b"x")
+
+    async def test_filesystem_error_text_is_logged_but_not_returned(
+        self, store, tmp_path, caplog
+    ):
+        """The message reaches API clients, and OSError text names server paths."""
+        await store.put("folder/blob", b"x")
+        for call in (store.put("folder", b"x"), store.get("folder"),
+                     store.delete("folder")):
+            caplog.clear()
+            with caplog.at_level("ERROR"), pytest.raises(StorageError) as exc:
+                await call
+            assert str(tmp_path) not in str(exc.value.to_dict())
+            assert str(tmp_path) in caplog.text
 
     async def test_health_reports_writability(self, store):
         ok, detail = await store.health()
