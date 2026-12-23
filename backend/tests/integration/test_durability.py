@@ -8,6 +8,7 @@ service or the repository, so the code under test is the code that ships.
 from __future__ import annotations
 
 import asyncio
+import pkgutil
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -403,6 +404,30 @@ class TestWhileAnAnalysisRuns:
         assert not release.is_set(), "the server answered only after the analysis"
         release.set()
         assert analysis.result().json()["status"] == "completed"
+
+    @pytest.mark.parametrize("step", [
+        "app.db.repository.CallRepository._to_domain", "app.api.routers.analytics._text",
+    ])
+    def test_other_requests_are_served_during_an_export(self, client, monkeypatch, step):
+        """Thousands of rows take seconds to decode, and again to write."""
+        create_call(client)
+        started, release = threading.Event(), threading.Event()
+        original = pkgutil.resolve_name(step)
+
+        def waiting(*args, **kwargs):
+            started.set()
+            if not release.wait(10):
+                release.set()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(step, staticmethod(waiting))
+        with ThreadPoolExecutor(1) as pool:
+            export = pool.submit(client.get, f"{API}/export/calls.csv")
+            assert started.wait(5)
+            assert client.get("/health/live").status_code == 200
+            assert not release.is_set(), "the server answered only after the export"
+            release.set()
+            assert len(export.result().text.splitlines()) == 2
 
     def test_an_edit_made_meanwhile_is_kept(self, client, running):
         analysis, release = running

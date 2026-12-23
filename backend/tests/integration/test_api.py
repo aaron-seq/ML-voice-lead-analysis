@@ -292,6 +292,18 @@ class TestExport:
         assert row["title"] == f"'{value}"
         assert row["owner"] == f"'{value}"
 
+    @pytest.mark.parametrize("title", [
+        "a;=1+1", "a,b;=1+1", "a\t=1+1", "a\n=1+1", "a;;-1+1", "=1;=2", 'a;"=1+1;b',
+    ])
+    def test_no_cell_is_a_formula_whatever_the_separator(self, client, title):
+        """Where the decimal sign is a comma, spreadsheets split at semicolons."""
+        call_id = create_call(client, title="x")["id"]
+        client.patch(f"{API}/calls/{call_id}", json={"title": title})
+        export = client.get(f"{API}/export/calls.csv").text
+        for separator in ",;\t":
+            rows = csv.reader(io.StringIO(export, newline=""), delimiter=separator)
+            assert not [c for row in rows for c in row if c.startswith(("=", "+", "-"))]
+
     def test_numbers_and_ordinary_text_are_exported_unchanged(self, client):
         call = create_call(client, REJECTION_CALL, "Acme - renewal", owner="al-ice")
         assert call["sentiment"] < 0, "the point is a number with a leading minus"

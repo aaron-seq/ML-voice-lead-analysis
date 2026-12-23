@@ -8,11 +8,13 @@ the storage engine can change without touching the API.
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, case, func, select
+from anyio import to_thread
+from sqlalchemy import Select, Text, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 from sqlalchemy.orm.exc import StaleDataError
@@ -344,10 +346,25 @@ class CallRepository:
         truncated one and say so, rather than silently returning a short export.
         """
         limit = EXPORT_MAX_ROWS if limit is None else limit
-        stmt = self._apply_filters(select(CallRecord), filters or CallFilter())
+        # As text, or the driver would decode every analysis on the event loop.
+        analysis = cast(CallRecord.analysis_json, Text)
+        stmt = self._apply_filters(select(CallRecord, analysis), filters or CallFilter())
         stmt = stmt.order_by(CallRecord.created_at.desc()).limit(limit + 1)
-        records = (await self._session.execute(stmt)).scalars().all()
-        return [self._to_domain(r, include_analysis=True) for r in records]
+        stmt = stmt.options(defer(CallRecord.analysis_json, raiseload=True))
+        rows = (await self._session.execute(stmt)).all()
+
+        def to_calls() -> list[Call]:
+            calls = []
+            for record, analysis_json in rows:
+                call = self._to_domain(record, include_analysis=False)
+                with suppress(ValueError):  # Tolerated, as in _to_domain.
+                    call.analysis = CallAnalysis.model_validate_json(analysis_json)
+                calls.append(call)
+            return calls
+
+        # Seconds of work for thousands of calls. Everything it reads is loaded,
+        # so the thread does not use the session.
+        return await to_thread.run_sync(to_calls)
 
     # -- analytics --------------------------------------------------------
 
