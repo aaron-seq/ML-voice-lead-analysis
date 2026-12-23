@@ -264,6 +264,7 @@ async def update_call(
     call = await repo.update_metadata(
         call_id, title=payload.title, owner=payload.owner, tags=payload.tags
     )
+    await repo.commit()
     return CallSummaryResponse.from_domain(call)
 
 

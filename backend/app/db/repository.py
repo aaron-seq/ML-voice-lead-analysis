@@ -91,6 +91,18 @@ class CallRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def commit(self) -> None:
+        """Make this request's writes permanent, audit events included.
+
+        Writers call this themselves. The session dependency also commits, but
+        only after the response has been sent, so relying on it would report
+        success for a write that can still fail.
+        """
+        await self._session.commit()
+
+    async def rollback(self) -> None:
+        await self._session.rollback()
+
     # -- mapping ----------------------------------------------------------
 
     @staticmethod
@@ -181,22 +193,13 @@ class CallRepository:
         call_id: str,
         status: AnalysisStatus,
         error: str | None = None,
-        commit: bool = False,
     ) -> None:
-        """Update a call's processing status.
-
-        ``commit`` exists for the failure path. The request-scoped session
-        rolls back when an exception propagates, which would erase the very
-        record that tells the user why their upload was rejected -- so the
-        failure state has to be committed before the exception is re-raised.
-        """
+        """Update a call's processing status."""
         record = await self._require(call_id)
         record.status = status.value
         record.error = error
         record.updated_at = utcnow()
         await self._session.flush()
-        if commit:
-            await self._session.commit()
 
     async def update_metadata(
         self,

@@ -86,6 +86,7 @@ class IngestionService:
             owner=owner,
             tags=tags,
         )
+        await self._repo.commit()
 
         try:
             transcript, analysis = self._engine.analyse_text(
@@ -95,9 +96,8 @@ class IngestionService:
             # A bad transcript is the user's problem to fix, but the record and
             # the stored blob remain so they can see what was rejected and why.
             # Committed explicitly: re-raising rolls the session back otherwise.
-            await self._repo.mark_status(
-                call_id, AnalysisStatus.FAILED, exc.message, commit=True
-            )
+            await self._repo.mark_status(call_id, AnalysisStatus.FAILED, exc.message)
+            await self._repo.commit()
             record_ingestion_failure(exc.code)
             logger.warning(
                 "Ingestion failed", extra={"call_id": call_id, "reason": exc.code}
@@ -108,8 +108,8 @@ class IngestionService:
                 call_id,
                 AnalysisStatus.FAILED,
                 f"Unexpected analysis error: {exc}",
-                commit=True,
             )
+            await self._repo.commit()
             record_ingestion_failure("unexpected_error")
             logger.exception("Unexpected analysis failure", extra={"call_id": call_id})
             raise
@@ -133,6 +133,7 @@ class IngestionService:
                 {"title": title, "format": transcript.source_format,
                  "words": transcript.word_count},
             )
+        await self._repo.commit()
 
         logger.info(
             "Call ingested",
@@ -157,9 +158,8 @@ class IngestionService:
         try:
             transcript, analysis = self._engine.analyse_text(raw, call_id=call_id)
         except Exception as exc:
-            await self._repo.mark_status(
-                call_id, AnalysisStatus.FAILED, str(exc), commit=True
-            )
+            await self._repo.mark_status(call_id, AnalysisStatus.FAILED, str(exc))
+            await self._repo.commit()
             raise
 
         updated = await self._repo.attach_analysis(
@@ -180,6 +180,7 @@ class IngestionService:
                  "previous_score": call.lead_score,
                  "new_score": analysis.lead_score.score},
             )
+        await self._repo.commit()
         return updated
 
     async def delete(self, call_id: str, principal_id: str) -> None:
@@ -194,6 +195,9 @@ class IngestionService:
             await self._audit.record(principal_id, "call.delete", call_id, {})
 
         await self._repo.delete(call_id)
+        # The transcript cannot be recovered, so it goes only once the row's
+        # deletion is certain.
+        await self._repo.commit()
         for key in (f"transcripts/{call_id}", f"parsed/{call_id}"):
             try:
                 await self._blobs.delete(key)
