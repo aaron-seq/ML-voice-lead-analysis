@@ -102,6 +102,12 @@ def render_analysis(analysis: CallAnalysis, colour: bool = True) -> str:
     return "\n".join(lines)
 
 
+def _configured_engine() -> AnalysisEngine:
+    from app.core.config import EngineSettings
+
+    return AnalysisEngine.from_settings(EngineSettings())
+
+
 def cmd_analyse(args: argparse.Namespace) -> int:
     """Analyse one transcript and print or dump the result."""
     path = Path(args.path)
@@ -109,7 +115,7 @@ def cmd_analyse(args: argparse.Namespace) -> int:
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
 
-    engine = AnalysisEngine()
+    engine = _configured_engine()
     try:
         transcript, analysis = engine.analyse_text(
             path.read_bytes(), call_id=path.stem, filename=path.name
@@ -217,7 +223,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     if not path.is_file():
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
-    print(evaluate(path).render())
+    print(evaluate(path, _configured_engine()).render())
     return 0
 
 

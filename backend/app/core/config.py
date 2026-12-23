@@ -46,7 +46,13 @@ def default_data_dir(source_root: Path) -> Path:
 DATA_DIR = default_data_dir(Path(__file__).resolve().parents[2])
 
 
-class Settings(BaseSettings):
+class EngineSettings(BaseSettings):
+    """The settings that change a score.
+
+    Separate so that ``analyse`` gives the result the API would, without also
+    needing the database, storage and API keys that ``Settings`` validates.
+    """
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
@@ -56,6 +62,22 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    enable_transformer_sentiment: bool = Field(
+        False,
+        description="Opt in to a transformer sentiment model. Off by default: "
+        "the lexicon analyzer needs no model download and is deterministic.",
+    )
+    transformer_model: str = "cardiffnlp/twitter-roberta-base-sentiment-latest"
+    enable_trained_sentiment: bool = Field(
+        False,
+        description="Use the SST-2-trained classifier instead of the lexicon. "
+        "Off by default because it is measurably better on SST-2 (0.814 vs "
+        "0.568) and slightly worse on sales language (0.600 vs 0.618) -- see "
+        "docs/ML.md. Requires requirements-ml.txt and a trained model.",
+    )
+
+
+class Settings(EngineSettings):
     # -- Identity ---------------------------------------------------------
     app_name: str = "CallSense"
     app_version: str = "1.0.0"
@@ -115,21 +137,6 @@ class Settings(BaseSettings):
     )
     rate_limit_per_minute: int = Field(
         120, description="Per-principal request budget. 0 disables limiting."
-    )
-
-    # -- Analysis engine --------------------------------------------------
-    enable_transformer_sentiment: bool = Field(
-        False,
-        description="Opt in to a transformer sentiment model. Off by default: "
-        "the lexicon analyzer needs no model download and is deterministic.",
-    )
-    transformer_model: str = "cardiffnlp/twitter-roberta-base-sentiment-latest"
-    enable_trained_sentiment: bool = Field(
-        False,
-        description="Use the SST-2-trained classifier instead of the lexicon. "
-        "Off by default because it is measurably better on SST-2 (0.814 vs "
-        "0.568) and slightly worse on sales language (0.600 vs 0.618) -- see "
-        "docs/ML.md. Requires requirements-ml.txt and a trained model.",
     )
 
     # -- Observability ----------------------------------------------------

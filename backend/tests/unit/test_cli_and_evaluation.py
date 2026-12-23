@@ -13,6 +13,7 @@ import sys
 
 import pytest
 
+from app.analysis.engine import AnalysisEngine
 from app.analysis.evaluation import EvaluationReport, evaluate, roc_auc
 from app.cli.main import _force_utf8_output, main, render_analysis
 from tests.conftest import QUALIFIED_CALL, REJECTION_CALL
@@ -85,6 +86,47 @@ class TestAnalyseCommand:
         rendered = render_analysis(analysis, colour=False)
         assert "WARNINGS" in rendered
         assert "%" in rendered  # confidence is shown
+
+
+class TestEngineSettings:
+    """ADR 0001: the CLI and the API give one transcript one score."""
+
+    @pytest.fixture(autouse=True)
+    def _trained_model(self, monkeypatch, tmp_path):
+        class AlwaysPositive:
+            def predict_proba(self, texts):
+                return [[0.0, 1.0] for _ in texts]
+
+        monkeypatch.setattr("app.ml.train.load_model", lambda _=None: AlwaysPositive())
+        monkeypatch.setenv("ENABLE_TRAINED_SENTIMENT", "true")
+        monkeypatch.chdir(tmp_path)  # away from a developer's own .env
+
+    def test_analyse_matches_the_api(self, transcript_file, settings, capsys):
+        assert main(["analyse", str(transcript_file), "--json"]) == 0
+        from_cli = json.loads(capsys.readouterr().out)
+        api_engine = AnalysisEngine.from_settings(
+            settings.model_copy(update={"enable_trained_sentiment": True})
+        )
+        _, from_api = api_engine.analyse_text(QUALIFIED_CALL, call_id="acme-call")
+        assert from_cli["metadata"]["analyzers"]["sentiment"].startswith("trained")
+        assert from_cli["lead_score"] == from_api.lead_score.model_dump(mode="json")
+
+    def test_evaluate_uses_the_configured_analyzer(self, tmp_path, monkeypatch):
+        seen = []
+        monkeypatch.setattr(
+            "app.analysis.evaluation.evaluate",
+            lambda path, engine=None: seen.append(engine) or EvaluationReport(),
+        )
+        (tmp_path / "labelled.csv").touch()
+        assert main(["evaluate", str(tmp_path / "labelled.csv")]) == 0
+        assert seen[0]._sentiment.name.startswith("trained")
+
+    def test_analyse_ignores_settings_only_the_server_needs(
+        self, transcript_file, monkeypatch, capsys
+    ):
+        monkeypatch.setenv("ENVIRONMENT", "production")  # and no API_KEYS
+        monkeypatch.setenv("STORAGE_BACKEND", "s3")
+        assert main(["analyse", str(transcript_file), "--no-colour"]) == 0
 
 
 class TestImportCommand:
