@@ -10,8 +10,10 @@ failure mode this separation prevents.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from collections.abc import Awaitable
 
 from fastapi import APIRouter, Response, status
 from fastapi.responses import PlainTextResponse
@@ -25,11 +27,23 @@ from app.db.session import check_health as check_database
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["System"])
 
+# A dependency that takes longer is down as far as a caller is concerned. Closing
+# a database connection that hangs can add two seconds.
+CHECK_TIMEOUT_S = 2.0
+
 _STARTED_AT = time.monotonic()
 
 
 def _uptime() -> float:
     return round(time.monotonic() - _STARTED_AT, 2)
+
+
+async def _bounded(check: Awaitable[tuple[bool, str]]) -> tuple[bool, str]:
+    try:
+        async with asyncio.timeout(CHECK_TIMEOUT_S):
+            return await check
+    except TimeoutError:
+        return False, f"no answer within {CHECK_TIMEOUT_S:g} s"
 
 
 @router.get("/health/live", summary="Liveness probe")
@@ -52,11 +66,10 @@ async def readiness(
     routing to this instance. The reason goes to the log, not the response:
     this endpoint is unauthenticated.
     """
-    checks = {
-        "database": await check_database(),
-        "storage": await blobs.health(),
-        "engine": (True, ""),
-    }
+    database, storage = await asyncio.gather(
+        _bounded(check_database()), _bounded(blobs.health())
+    )
+    checks = {"database": database, "storage": storage, "engine": (True, "")}
     for name, (ok, detail) in checks.items():
         if not ok:
             logger.warning("Not ready: %s: %s", name, detail)

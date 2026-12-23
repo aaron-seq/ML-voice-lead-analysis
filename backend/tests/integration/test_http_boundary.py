@@ -6,12 +6,16 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.api.routers import system
 from app.core.errors import StorageError
 from app.core.metrics import registry
+from app.db import session as session_module
 from app.main import BODY_OVERHEAD_BYTES, create_app
 from tests.conftest import ADMIN_KEY
 
@@ -108,6 +112,22 @@ class TestReadiness:
             assert str(settings.storage_local_path) not in body
             assert "environment" not in body
 
+
+    def test_a_dependency_that_does_not_answer_is_not_ready(self, client, monkeypatch):
+        """The probe waited as long as the database did, so it never said 503."""
+        pytest.importorskip("asyncpg")
+        monkeypatch.setattr(system, "CHECK_TIMEOUT_S", 0.2)
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            url = f"postgresql+asyncpg://u@127.0.0.1:{silent.getsockname()[1]}/d"
+            monkeypatch.setattr(session_module, "_engine", create_async_engine(url))
+            response = client.get("/health/ready")
+
+        assert response.status_code == 503
+        assert response.json()["components"] == {
+            "database": {"ok": False},
+            "storage": {"ok": True},
+            "engine": {"ok": True},
+        }
 
 
 class TestKeyBeforeBody:

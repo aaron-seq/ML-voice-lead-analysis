@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import traceback
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from app.core.errors import (
     RateLimitError,
     StorageError,
 )
+from app.core.logging import configure_logging
 from app.core.security import (
     ApiKeyRegistry,
     Principal,
@@ -235,6 +237,17 @@ class TestSettingsInvariants:
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ]
+
+
+def test_requests_are_logged_once(capsys):
+    """By `app.access`, with the request id. uvicorn's own line has none, and it
+    includes the health checks."""
+    configure_logging()
+    logging.getLogger("uvicorn.access").info("GET /health/live 200")
+    logging.getLogger("uvicorn.error").info("Uvicorn running")
+    assert [line.split("] ")[1] for line in capsys.readouterr().out.splitlines()] == [
+        "uvicorn.error: Uvicorn running"
+    ]
 
 
 class TestLocalBlobStore:
