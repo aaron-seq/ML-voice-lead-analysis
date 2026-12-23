@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
+# PostgreSQL only. Held to the end of a transaction that creates tables, because
+# IF NOT EXISTS is not atomic: of several workers starting on an empty database,
+# one could fail and stop. The number is arbitrary.
+SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(724139041)"
+
 
 def _engine_kwargs(url: str, echo: bool) -> dict:
     kwargs: dict = {"echo": echo, "future": True}
@@ -71,6 +76,8 @@ async def create_schema() -> None:
     """
     engine = _require_engine()
     async with engine.begin() as connection:
+        if engine.dialect.name == "postgresql":
+            await connection.exec_driver_sql(SCHEMA_LOCK)
         await connection.run_sync(Base.metadata.create_all)
 
 
