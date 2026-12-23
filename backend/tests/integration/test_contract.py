@@ -71,6 +71,13 @@ UI_CONTRACT: dict[str, list[str]] = {
         "engine_version", "schema_version", "analyzers", "processing_ms",
         "word_count", "duration_s", "duration_is_estimated", "warnings",
     ],
+    "pagination": [
+        "page", "total_items", "total_pages", "has_next", "has_previous",
+    ],
+    "pipeline": [
+        "total_calls", "analysed_calls", "failed_calls", "avg_lead_score",
+        "band_breakdown", "outcome_breakdown", "top_objections", "top_risks",
+    ],
 }
 
 
@@ -130,7 +137,7 @@ class TestUiContract:
             f"{API}/calls", json={"title": "t", "transcript": transcript}
         ).json()
 
-    def test_every_field_the_dashboard_reads_is_present(self, payload):
+    def test_every_field_the_dashboard_reads_is_present(self, client, payload):
         analysis = payload["analysis"]
         score, sentiment = analysis["lead_score"], analysis["sentiment"]
         sections = {
@@ -149,6 +156,8 @@ class TestUiContract:
             "talk_metrics": analysis["talk_metrics"],
             "dynamics": analysis["dynamics"],
             "metadata": analysis["metadata"],
+            "pagination": client.get(f"{API}/calls").json()["pagination"],
+            "pipeline": client.get(f"{API}/analytics/pipeline").json(),
         }
         assert sections.keys() == UI_CONTRACT.keys()
         missing = {
