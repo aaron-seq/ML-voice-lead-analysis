@@ -27,14 +27,12 @@
 
   --accent: #2a78d6;
   --accent-strong: #1c5cab;
-  /* Link ink is its own role: 5.39:1 on the light page plane, where the
+  /* Link ink is its own role: 6.29:1 on the light page plane, where the
      #2a78d6 mark colour manages only 4.19:1. */
   --link: #1c5cab;
 
   /* Status roles — fixed, never reused as series colours. */
-  --status-good: #0ca30c;
   --status-warning: #fab219;
-  --status-serious: #ec835a;
   --status-critical: #d03b3b;
   /* Status colours are fixed for *marks*. Text needs a compliant step:
      #d03b3b is 3.62:1 on the dark surface. */
@@ -127,10 +125,6 @@ h3 {
 button {
   font: inherit;
   cursor: pointer;
-}
-
-a {
-  color: var(--link);
 }
 
 code {

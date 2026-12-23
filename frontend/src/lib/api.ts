@@ -107,14 +107,6 @@ function buildQuery(filters: CallFilters): string {
   if (filters.search) params.set('search', filters.search);
   // Repeated key, not a comma list — matches FastAPI's list query parsing.
   filters.band?.forEach((b) => params.append('band', b));
-  if (filters.owner) params.set('owner', filters.owner);
-  if (filters.min_score !== undefined) {
-    params.set('min_score', String(filters.min_score));
-  }
-  if (filters.sort_by) params.set('sort_by', filters.sort_by);
-  if (filters.sort_desc !== undefined) {
-    params.set('sort_desc', String(filters.sort_desc));
-  }
   params.set('page', String(filters.page ?? 1));
   params.set('page_size', String(filters.page_size ?? 20));
   return params.toString();

@@ -4,7 +4,7 @@
 // linting runs `eslint .` against this file.
 //
 // `eslint-config-next` is not used: it brings in eslint-plugin-react, which does
-// not support ESLint 10 (7.37.5 allows up to 9.7). The Next rules come from
+// not support ESLint 10 (7.37.5 allows ^9.7 at most). The Next rules come from
 // @next/eslint-plugin-next directly. Nothing checks React hook dependencies.
 import nextPlugin from '@next/eslint-plugin-next';
 import tseslint from 'typescript-eslint';

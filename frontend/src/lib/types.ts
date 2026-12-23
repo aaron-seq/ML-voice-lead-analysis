@@ -294,10 +294,6 @@ export interface PipelineAnalytics {
 export interface CallFilters {
   search?: string;
   band?: LeadBand[];
-  owner?: string;
-  min_score?: number;
-  sort_by?: string;
-  sort_desc?: boolean;
   page?: number;
   page_size?: number;
 }

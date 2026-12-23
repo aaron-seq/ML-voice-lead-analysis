@@ -9,7 +9,7 @@
  * behind each component turns the score into an argument the user can check.
  */
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import type { Evidence, LeadScore } from '@/lib/types';
 import { BAND_LABEL, classNames, formatPercent, titleise } from '@/lib/format';
@@ -76,9 +76,8 @@ export function ScoreBreakdown({ leadScore, evidenceByComponent = {} }: Props) {
             const evidence = evidenceByComponent[component.name] ?? [];
             const isOpen = expanded === component.name;
             return (
-              <>
+              <Fragment key={component.name}>
                 <tr
-                  key={component.name}
                   className={classNames(
                     'score-row',
                     evidence.length > 0 && 'has-evidence',
@@ -134,7 +133,7 @@ export function ScoreBreakdown({ leadScore, evidenceByComponent = {} }: Props) {
                       </td>
                     </tr>
                   ))}
-              </>
+              </Fragment>
             );
           })}
 
