@@ -315,6 +315,17 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
     ],
 }
 
+# Someone else who sells to the prospect. Singular nouns that can only mean a
+# seller: "company", "team" and "consultant" may well speak for the prospect.
+VENDOR_NOUNS: tuple[str, ...] = (
+    "vendor", "supplier", "provider", "incumbent", "competitor",
+)
+
+# The person being spoken to, which from the prospect's side is the caller.
+LISTENER_TOKENS: frozenset[str] = frozenset({
+    "you", "your", "yours", "youre", "youve", "youll", "youd",
+})
+
 # --------------------------------------------------------------------------
 # Discourse helpers
 # --------------------------------------------------------------------------

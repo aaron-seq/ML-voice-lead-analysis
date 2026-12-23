@@ -90,15 +90,33 @@ need/competitor objection at severity ≥ 0.85). A call that simply produced few
 signals is a *cold* lead, not a dead one. Collapsing the two would make "show me
 disqualified leads" return every thin transcript.
 
+A rejection outranks every positive outcome and overrides the arithmetic, so one
+matched phrase can decide the whole call. The two rules below decide which
+phrases get to. Both lean the same way: wrongly keeping a rejection costs a
+second look, wrongly dropping one hides a "no", so anything unclear still
+disqualifies.
+
+### A rejection exchanged with another vendor is not a rejection
+
+*"The other vendor said we're not a fit for them, which is why I'm talking to
+you"* describes a competitor. Two shapes are recognised, both within one clause:
+
+| Shape | Example | Limits |
+|---|---|---|
+| A vendor turned the prospect down | "the other vendor told us we're not a fit" | Only "**we're** not a fit": "our IT provider said **it's** not a fit" is advice about your product. |
+| The prospect turned a vendor down | "we told the incumbent we're not interested in renewing" | Must name something of that vendor's: renewing, *their* offer, working with *them*. "Not interested in switching" is a rejection of you. |
+
+"Vendor" means vendor, supplier, provider, incumbent or competitor. A boss, a
+team or a colleague speaks for the prospect, so those still disqualify, and so
+does any mention of the listener ("... and the same goes for you").
+
+The rule is narrow on purpose and misses real cases: vendors known only by name
+("Datadog said we're not a fit"), "the other vendor **we looked at** said ...",
+"we told the incumbent we're not interested" with nothing after it.
+
 ### A rejection the prospect reverses is not a rejection
 
-A rejection outranks every positive outcome and overrides the arithmetic, so
-historically one matched phrase decided the whole call. *"The other vendor said
-we're not a fit for them, which is why I'm talking to you"* disqualified a call
-scoring 72.4, above the hot threshold, in which the prospect then booked a
-demo.
-
-The rule now is that **the prospect's final word wins**. A rejection is
+The rule is that **the prospect's final word wins**. A rejection is
 superseded when, *later* in the call, the prospect agrees a concrete meeting.
 All three conditions matter, and each one blocks a way a real rejection could
 otherwise slip through:
@@ -115,12 +133,6 @@ the classic brush-off.
 An override is never silent. `outcome.superseded_rejection` carries the
 rejection that was overridden, and the analysis adds a warning quoting it so a
 reviewer can listen to that part of the call.
-
-What this does **not** fix: a standalone third-party rejection with nothing
-else in the call is still disqualified, because without a later commitment
-there is nothing to weigh it against. Telling *"my boss wasn't interested"*
-apart from *"I'm not interested"* needs subject attribution, which is tracked
-separately.
 
 ## Confidence
 

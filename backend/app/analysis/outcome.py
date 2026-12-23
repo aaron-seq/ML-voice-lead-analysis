@@ -7,11 +7,24 @@ their next call.
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from itertools import pairwise
+from typing import NamedTuple
 
-from app.analysis.lexicons import OUTCOME_PHRASES, STOPWORDS
-from app.analysis.text import PhraseMatcher, is_question, tokenize, truncate_quote
+from app.analysis.lexicons import (
+    LISTENER_TOKENS,
+    OUTCOME_PHRASES,
+    STOPWORDS,
+    VENDOR_NOUNS,
+)
+from app.analysis.text import (
+    PhraseMatch,
+    PhraseMatcher,
+    is_question,
+    tokenize,
+    truncate_quote,
+)
 from app.domain.models import (
     ActionPriority,
     CallOutcome,
@@ -109,6 +122,100 @@ def _rejection_targets_a_schedule(tokens: list[str], end: int) -> bool:
     )
 
 
+# Where one statement ends and the next begins: punctuation, or a connective
+# that starts a new thought. Zero-width, so each clause keeps its punctuation.
+_CLAUSE_BREAK = re.compile(
+    r"(?<=[.!?,;:\u2026\u2014\u2013])|(?<=\s-\s)"
+    r"|(?=\b(?:which|so|because|but|that's why)\b)",
+    re.IGNORECASE,
+)
+
+
+class _Clause(NamedTuple):
+    """The clause a phrase was matched in, as tokens around the match."""
+
+    before: list[str]
+    after: list[str]
+    following: list[str]
+
+
+def _clause_of(text: str, match: PhraseMatch) -> _Clause:
+    clauses = [tokenize(clause) for clause in _CLAUSE_BREAK.split(text)]
+    start = 0
+    for i, tokens in enumerate(clauses):
+        if match.start < start + len(tokens):
+            return _Clause(
+                before=tokens[:match.start - start],
+                after=tokens[match.end - start:],
+                following=next(filter(None, clauses[i + 1:]), []),
+            )
+        start += len(tokens)
+    raise ValueError(f"{match.phrase!r} was not matched in this text")
+
+
+# Issue #40: "the other vendor said we're not a fit" and "we told the incumbent
+# we're not interested in renewing" are the prospect describing a competitor,
+# and are if anything buying signals. Swallowing a genuine rejection is worse
+# than letting a false one through, so only these two shapes are recognised,
+# and the words must be adjacent: "our current vendor is fine, we're not
+# interested" and "our vendor management team said ..." are real rejections.
+_VENDOR = rf"(?:{'|'.join(VENDOR_NOUNS)})"
+_HEDGE = r"(?: (?:just|really|probably|simply))?"
+
+# A vendor turned the prospect down. Only "we": "our IT provider said it's not
+# a fit" is advice about the caller's product.
+_VENDOR_SAID_WE_ARE = re.compile(
+    rf"\b{_VENDOR}s?(?: (?:has|have|had|just|already|also|actually))*"
+    r" (?:said|says|told|tells|decided|felt|thought|thinks)(?: us| me)?(?: that)?"
+    rf" (?:were|we are|we were|im|i am|i was){_HEDGE}$"
+)
+# "Not a fit for them" is that vendor's verdict; "not a fit for this kind of
+# tool" is a reason not to buy ours either.
+_FOR_SOMETHING_ELSE = re.compile(r"^for (?!(?:\w+ ){0,2}(?:them|they|their|theirs)\b)")
+
+# The prospect turned a vendor down. The object must belong to that vendor:
+# "we told the incumbent we're not interested in switching" is a rejection of
+# us, and so may be one with no object at all. A bare "the vendor" can be us too,
+# when one prospect says it to another.
+_TOLD_VENDOR = re.compile(
+    r"\b(?:told|tell|informed|notified) (?!the (?:vendor|supplier|provider)\b)"
+    rf"(?:the|our|that) (?:\w+ ){{0,2}}{_VENDOR}"
+    rf"(?: that)? (?:were|we are|im|i am|theyre|they are){_HEDGE}$"
+)
+_VENDORS_OWN = re.compile(
+    r"^(?:for (?:us|them)"
+    r"|in (?:an? )?(?:renew\w*|extending|extension|staying|continuing|their|them"
+    r"|(?:working|going|moving forward) with them))\b"
+)
+
+# "... in their tool or anyone else's" includes the caller without naming them.
+_ANYONE = frozenset({"anyone", "anybody", "anything", "else", "elses"})
+
+
+def _is_between_prospect_and_vendor(text: str, match: PhraseMatch) -> bool:
+    """Whether a rejection was exchanged with another vendor, not the caller."""
+    clause = _clause_of(text, match)
+    said = {*clause.before, *clause.after}
+    # "... in renewing, and the same goes for you" extends it to the caller.
+    if (
+        {"and", "or", "nor", "neither"} & set(clause.following[:1])
+        or {"same", "goes"} & set(clause.following)
+    ):
+        said.update(clause.following)
+    # "Like I told the other vendor, ..." repeats it to the caller.
+    if said & (LISTENER_TOKENS | _ANYONE) or {"like", "as"} & set(clause.before):
+        return False
+
+    before, after = " ".join(clause.before), " ".join(clause.after)
+    if _VENDOR_SAID_WE_ARE.search(before):
+        # A vendor saying "we're not interested" is speaking for the prospect.
+        return (
+            match.key == CallOutcomeLabel.NOT_A_FIT.value
+            and not _FOR_SOMETHING_ELSE.match(after)
+        )
+    return bool(_TOLD_VENDOR.search(before) and _VENDORS_OWN.match(after))
+
+
 def classify_outcome(transcript: Transcript) -> CallOutcome:
     """Determine what the call actually resulted in."""
     segments = transcript.segments
@@ -130,12 +237,13 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
 
-            # A rejection aimed at a date is not a rejection of the offering,
-            # and a rejection outranks every positive outcome, so letting one
-            # through costs the whole call's classification.
-            if (
-                CallOutcomeLabel(label) in REJECTION_OUTCOMES
-                and _rejection_targets_a_schedule(tokens, match.end)
+            # A rejection aimed at a date or at another vendor is not a
+            # rejection of the offering, and a rejection outranks every
+            # positive outcome, so letting one through costs the whole call's
+            # classification.
+            if CallOutcomeLabel(label) in REJECTION_OUTCOMES and (
+                _rejection_targets_a_schedule(tokens, match.end)
+                or _is_between_prospect_and_vendor(seg.text, match)
             ):
                 continue
 

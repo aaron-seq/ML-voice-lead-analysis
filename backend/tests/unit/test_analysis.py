@@ -348,6 +348,74 @@ class TestRejectionTargeting:
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
 
 
+class TestRejectionsExchangedWithAnotherVendor:
+    """Issue #40, the detection half: "they said we're not a fit" is not "we're
+    not a fit for you".
+
+    A guard that swallows a genuine rejection costs more than one that lets a
+    false one through, so the second list matters more than the first: every
+    entry has a third party in it and still rejects the caller.
+    """
+
+    @staticmethod
+    def band(engine, line: str) -> LeadBand:
+        text = f"Rep: Thanks for taking the call.\nProspect: {line}\n"
+        return analyse(engine, text).lead_score.band
+
+    @pytest.mark.parametrize("line", [
+        "The other vendor said we're not a fit for them.",
+        "The other vendor said we're not a fit for them, which is why I'm talking to you.",
+        "The other vendor said we're not a fit for them so I called you.",
+        "The other vendor said we're not a fit, and that's why I'm calling you.",
+        "Our current provider told us that we were not a fit for their new plan.",
+        "Two suppliers have already told us we're just not a fit.",
+        "We told the incumbent we're not interested in renewing.",
+        "I told our current provider we're not interested in a renewal.",
+        "We told the other vendor that we're not interested in their offer.",
+        "We told the other vendor they're not a fit for us.",
+    ])
+    def test_a_rejection_between_the_prospect_and_a_vendor_is_not_ours(
+        self, engine, line
+    ):
+        assert self.band(engine, line) is not LeadBand.DISQUALIFIED
+
+    @pytest.mark.parametrize("line", [
+        "My boss said we're not interested.",
+        "We told them we're not interested in your product.",
+        "I told your colleague we're not interested.",
+        "The team decided it's not a fit.",
+        "Our current vendor is fine, we're not interested.",
+        "Our current vendor is fine we're not interested.",
+        "The other vendor is cheaper so you're not a fit.",
+        # Agreeing with, or repeating, what was said to a vendor.
+        "Like I told the other vendor, we're not interested.",
+        "Like I told the other vendor we're not interested in their stuff.",
+        "I already told the other vendor. We're not interested.",
+        "We tell every vendor we're not interested in their pitch.",
+        "I already told the vendor we're not interested in their tool.",
+        # The vendor is speaking about the caller, or advising the prospect.
+        "Our current vendor said you're not a fit.",
+        "Our IT provider said it's not a fit.",
+        "Our vendor management team said we're not a fit.",
+        "Our provider already said we're not interested.",
+        "The other vendor said we're not a fit for this kind of tool.",
+        # What was refused is leaving the vendor, not staying with it.
+        "We told the incumbent we're not interested in switching.",
+        "We told the incumbent we're not interested in looking at alternatives.",
+        "We told the other vendor we're not interested, we're happy as we are.",
+        # The rejection is extended to the caller.
+        "We told the incumbent we're not interested in renewing, and the same goes for you.",
+        "We told the incumbent we're not interested in renewing. Same goes for you.",
+        "We told the incumbent we're not interested in renewing. Goes for you as well.",
+        "We told the other vendor we're not interested in their tool or yours.",
+        "We told the other vendor we're not interested in their tool or anyone else's.",
+    ])
+    def test_a_third_party_in_the_sentence_does_not_excuse_a_rejection(
+        self, engine, line
+    ):
+        assert self.band(engine, line) is LeadBand.DISQUALIFIED
+
+
 class TestNextActions:
     def test_rejection_produces_a_closing_action_only(self, engine):
         actions = analyse(engine, REJECTION_CALL).next_actions
@@ -562,13 +630,12 @@ class TestSupersededRejection:
         to see that it was made and on which words."""
         analysis = analyse(engine, (
             "Rep: Thanks for taking the call.\n"
-            "Prospect: The other vendor said we're not a fit for them.\n"
-            + self.STRONG_TAIL
+            "Prospect: Honestly, we're not interested.\n" + self.STRONG_TAIL
         ))
         superseded = analysis.outcome.superseded_rejection
         assert superseded is not None
-        assert superseded.matched_phrase == "not a fit"
-        assert any("not a fit" in w for w in analysis.metadata.warnings)
+        assert superseded.matched_phrase == "not interested"
+        assert any("not interested" in w for w in analysis.metadata.warnings)
 
     # -- Guards: each of these must stay a rejection. ------------------------
 
