@@ -201,3 +201,34 @@ class TestFailureMessages:
         after = client.get(f"{API}/calls/{call['id']}").json()
         assert after["status"] == "failed"
         assert "/srv/models" not in after["error"]
+
+
+class TestAuditTrail:
+    @staticmethod
+    def events(client, call_id: str) -> list[tuple[str, dict]]:
+        """This call's events, oldest first."""
+        log = client.get(f"{API}/audit").json()
+        return [
+            (e["action"], e["detail"]) for e in reversed(log) if e["call_id"] == call_id
+        ]
+
+    def test_an_edit_records_which_fields_changed_but_not_their_values(self, client):
+        call_id = create_call(client, title="Acme", owner="alice")["id"]
+        edit = {"title": "Acme renewal", "owner": "alice", "tags": ["secret-project"]}
+        client.patch(f"{API}/calls/{call_id}", json=edit)
+        assert self.events(client, call_id)[1:] == [
+            ("call.update", {"fields": ["title", "tags"]})
+        ]
+
+    def test_an_edit_that_changes_nothing_is_not_an_event(self, client):
+        call_id = create_call(client, title="Acme")["id"]
+        client.patch(f"{API}/calls/{call_id}", json={"title": "Acme"})
+        assert len(self.events(client, call_id)) == 1
+
+    def test_a_failed_ingest_is_recorded(self, client):
+        """It leaves a call and a stored transcript, so someone put them there."""
+        client.post(f"{API}/calls", json={"title": "t", "transcript": "[inaudible]"})
+        [call] = client.get(f"{API}/calls").json()["items"]
+        assert self.events(client, call["id"]) == [
+            ("call.ingest", {"status": "failed", "reason": "empty_transcript"})
+        ]

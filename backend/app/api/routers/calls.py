@@ -265,11 +265,19 @@ async def update_call(
     payload: UpdateCallRequest,
     principal: RequireAnalyst,
     repo: CallRepoDep,
+    audit: AuditRepoDep,
+    engine: EngineDep,
+    blobs: BlobStoreDep,
 ) -> CallSummaryResponse:
-    call = await repo.update_metadata(
-        call_id, title=payload.title, owner=payload.owner, tags=payload.tags
+    """Change the title, owner or tags. Audited."""
+    service = IngestionService(repo, blobs, engine, audit)
+    call = await service.update(
+        call_id,
+        principal.id,
+        title=payload.title,
+        owner=payload.owner,
+        tags=payload.tags,
     )
-    await repo.commit()
     return CallSummaryResponse.from_domain(call)
 
 

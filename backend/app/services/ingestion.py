@@ -139,7 +139,7 @@ class IngestionService:
             record_ingestion_failure(
                 exc.code if isinstance(exc, CallSenseError) else "unexpected_error"
             )
-            await self._record_failure(call_id, exc)
+            await self._record_failure(call_id, principal_id, "call.ingest", exc)
             raise
 
         logger.info(
@@ -165,7 +165,7 @@ class IngestionService:
         try:
             transcript, analysis = analyse_transcript(self._engine, raw, call_id)
         except Exception as exc:
-            await self._record_failure(call_id, exc)
+            await self._record_failure(call_id, principal_id, "call.reanalyse", exc)
             raise
 
         updated = await self._repo.attach_analysis(
@@ -189,6 +189,29 @@ class IngestionService:
         await self._repo.commit()
         return updated
 
+    async def update(
+        self,
+        call_id: str,
+        principal_id: str,
+        title: str | None = None,
+        owner: str | None = None,
+        tags: list[str] | None = None,
+    ) -> Call:
+        """Edit a call's metadata. The audit names the changed fields, not their
+        values, which can identify a customer."""
+        before = await self._repo.get(call_id)
+        updated = await self._repo.update_metadata(call_id, title, owner, tags)
+        changed = [
+            field for field in ("title", "owner", "tags")
+            if getattr(before, field) != getattr(updated, field)
+        ]
+        if self._audit and changed:
+            await self._audit.record(
+                principal_id, "call.update", call_id, {"fields": changed}
+            )
+        await self._repo.commit()
+        return updated
+
     async def delete(self, call_id: str, principal_id: str) -> None:
         """Remove a call and its stored blobs.
 
@@ -206,7 +229,9 @@ class IngestionService:
         await self._repo.commit()
         await self._delete_blobs(call_id)
 
-    async def _record_failure(self, call_id: str, exc: Exception) -> None:
+    async def _record_failure(
+        self, call_id: str, principal_id: str, action: str, exc: Exception
+    ) -> None:
         """Mark a call as failed, and commit: re-raising rolls the session back.
 
         The message is stored and shown to every viewer, so only errors that
@@ -227,6 +252,11 @@ class IngestionService:
             )
         await self._repo.rollback()  # whatever was half written when it failed
         await self._repo.mark_status(call_id, AnalysisStatus.FAILED, message)
+        if self._audit:
+            await self._audit.record(
+                principal_id, action, call_id,
+                {"status": "failed", "reason": getattr(exc, "code", "unexpected_error")},
+            )
         await self._repo.commit()
 
     async def _delete_blobs(self, call_id: str) -> None:
