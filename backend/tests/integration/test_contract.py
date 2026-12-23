@@ -41,6 +41,11 @@ UI_CONTRACT: dict[str, list[str]] = {
         "risks",
     ],
     "component": ["name", "raw", "weight", "contribution", "detail"],
+    "summary": ["headline", "bullets", "key_quotes"],
+    "outcome": ["label", "confidence", "evidence"],
+    "sentiment": ["overall", "prospect", "trend", "timeline"],
+    "sentiment_point": ["position", "at_s", "score", "segment_index"],
+    "signal": ["type", "label", "strength", "evidence"],
     "objection": [
         "category", "label", "severity", "evidence", "suggested_response",
         "addressed",
@@ -119,35 +124,39 @@ class TestUiContract:
 
     @pytest.fixture
     def payload(self, client):
+        # QUALIFIED_CALL raises no objection, and the panel for them reads fields too.
+        transcript = QUALIFIED_CALL + "Prospect: It is a bit too expensive though.\n"
         return client.post(
-            f"{API}/calls", json={"title": "t", "transcript": QUALIFIED_CALL}
+            f"{API}/calls", json={"title": "t", "transcript": transcript}
         ).json()
 
-    def test_call_fields_present(self, payload):
-        missing = set(UI_CONTRACT["call"]) - set(payload)
-        assert not missing, f"API response is missing: {missing}"
-
-    def test_analysis_fields_present(self, payload):
-        missing = set(UI_CONTRACT["analysis"]) - set(payload["analysis"])
-        assert not missing, f"analysis is missing: {missing}"
-
-    def test_lead_score_fields_present(self, payload):
-        score = payload["analysis"]["lead_score"]
-        assert not set(UI_CONTRACT["lead_score"]) - set(score)
-        assert not set(UI_CONTRACT["component"]) - set(score["components"][0])
-
-    def test_action_fields_present(self, payload):
-        action = payload["analysis"]["next_actions"][0]
-        assert not set(UI_CONTRACT["action"]) - set(action)
-
-    def test_talk_metrics_fields_present(self, payload):
-        assert not set(UI_CONTRACT["talk_metrics"]) - set(
-            payload["analysis"]["talk_metrics"]
-        )
-
-    def test_dynamics_fields_present(self, payload):
-        missing = set(UI_CONTRACT["dynamics"]) - set(payload["analysis"]["dynamics"])
-        assert not missing, f"dynamics is missing: {missing}"
+    def test_every_field_the_dashboard_reads_is_present(self, payload):
+        analysis = payload["analysis"]
+        score, sentiment = analysis["lead_score"], analysis["sentiment"]
+        sections = {
+            "call": payload,
+            "analysis": analysis,
+            "lead_score": score,
+            "component": score["components"][0],
+            "summary": analysis["summary"],
+            "outcome": analysis["outcome"],
+            "sentiment": sentiment,
+            "sentiment_point": sentiment["timeline"][0],
+            "signal": analysis["signals"][0],
+            "evidence": analysis["signals"][0]["evidence"][0],
+            "objection": analysis["objections"][0],
+            "action": analysis["next_actions"][0],
+            "talk_metrics": analysis["talk_metrics"],
+            "dynamics": analysis["dynamics"],
+            "metadata": analysis["metadata"],
+        }
+        assert sections.keys() == UI_CONTRACT.keys()
+        missing = {
+            name: gone
+            for name, fields in UI_CONTRACT.items()
+            if (gone := set(fields) - sections[name].keys())
+        }
+        assert not missing
 
     def test_dynamics_is_present_even_for_an_untimed_transcript(self, payload):
         """The block must always exist so the UI can branch on `available`
@@ -214,13 +223,6 @@ class TestUiContract:
         assert restored.dynamics.backchannels_by_rep is None
         assert restored.talk_metrics.roles_uncertain is False
         assert restored.talk_metrics.rep_talk_ratio > 0
-
-    def test_metadata_fields_present(self, payload):
-        assert not set(UI_CONTRACT["metadata"]) - set(payload["analysis"]["metadata"])
-
-    def test_evidence_fields_present(self, payload):
-        evidence = payload["analysis"]["signals"][0]["evidence"][0]
-        assert not set(UI_CONTRACT["evidence"]) - set(evidence)
 
     def test_enums_serialise_as_strings(self, payload):
         """The UI compares against string literals, not objects."""

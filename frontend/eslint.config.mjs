@@ -3,12 +3,9 @@
 // Next 16 removed the `next lint` command and ESLint 10 dropped .eslintrc, so
 // linting runs `eslint .` against this file.
 //
-// `eslint-config-next` is deliberately NOT used: version 16.2.12 declares
-// `eslint >= 9` but bundles eslint-plugin-react@7.37.5, which still calls the
-// pre-ESLint-10 rule-context API and crashes on load. The Next-specific rules
-// that matter come from @next/eslint-plugin-next directly, which has no such
-// transitive problem. React-specific linting is covered by TypeScript's own
-// checks plus the react-hooks rules Next ships.
+// `eslint-config-next` is not used: it brings in eslint-plugin-react, which does
+// not support ESLint 10 (7.37.5 allows up to 9.7). The Next rules come from
+// @next/eslint-plugin-next directly. Nothing checks React hook dependencies.
 import nextPlugin from '@next/eslint-plugin-next';
 import tseslint from 'typescript-eslint';
 

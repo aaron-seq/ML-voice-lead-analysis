@@ -1,9 +1,8 @@
 /**
  * Types mirroring the backend domain contract (backend/app/domain/models.py).
  *
- * Kept in sync by a contract test: `backend/tests/integration/test_openapi_contract.py`
- * asserts that every field the UI reads is present in the generated OpenAPI
- * schema, so a rename on either side fails CI rather than the dashboard.
+ * `backend/tests/integration/test_contract.py` fails when a field the dashboard
+ * reads disappears from the API. Add new ones to its `UI_CONTRACT`.
  */
 
 export type LeadBand = 'hot' | 'warm' | 'cold' | 'disqualified';
