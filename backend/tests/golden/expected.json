@@ -25,10 +25,20 @@
       "outcome": "not_interested",
       "score": 17.1
     },
+    "backend/tests/golden/cases/rep-relays-rejection-then-day-agreed.txt": {
+      "band": "cold",
+      "outcome": "meeting_booked",
+      "score": 0.0
+    },
     "backend/tests/golden/cases/second-prospect-agrees-a-day.txt": {
       "band": "disqualified",
       "outcome": "not_interested",
       "score": 8.9
+    },
+    "backend/tests/golden/cases/seller-declines-then-day-agreed.txt": {
+      "band": "disqualified",
+      "outcome": "not_a_fit",
+      "score": 10.3
     },
     "backend/tests/golden/cases/send-me-brush-off.txt": {
       "band": "disqualified",

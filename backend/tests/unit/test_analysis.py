@@ -792,3 +792,56 @@ class TestSupersededRejection:
         ))
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
         assert not any("The prospect said" in w for w in analysis.metadata.warnings)
+
+    @pytest.mark.parametrize("line", [
+        "Honestly, you're not a fit for our enterprise plan.",
+        "Looking at your numbers, you're just not a fit for us.",
+        "I'll be straight with you, we're not a fit for what you need.",
+        "I'm afraid your team is not a fit for the platform.",
+        "A ten seat deal is too small for us.",
+        "Unfortunately your use case doesn't fit our platform.",
+        "I have to tell you that I think you're not a fit for our plan.",
+        "You're not a fit for our enterprise plan. Does that make sense?",
+    ])
+    def test_a_prospect_cannot_reverse_the_seller_declining(self, engine, line):
+        analysis = analyse(engine, (
+            f"Prospect: We'd like to see it.\nRep: {line}\nProspect: Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.NOT_A_FIT
+        assert analysis.lead_score.band is LeadBand.DISQUALIFIED
+        assert analysis.outcome.superseded_rejection is None
+
+    @pytest.mark.parametrize("line", [
+        "I know you said you're not interested, but could I show you one thing?",
+        "So you're not interested?",
+        "I hear that you're not interested right now.",
+        "You said we're not a fit, and I'd like to change your mind.",
+        "So we're not a fit?",
+        "I get that we're not a fit today.",
+        "Your colleagues think we're not a fit.",
+        "Plenty of customers were not a fit at first.",
+        "Okay, so it's not a fit right now.",
+        "If you're under fifty seats, you're not a fit for our enterprise plan.",
+        "That doesn't mean you're not a fit for our enterprise plan.",
+        "Last year you were not a fit, but we have changed the plans.",
+        "That slot doesn't fit my calendar, how about Tuesday?",
+        "Sorry, have I got the wrong department?",
+    ])
+    def test_a_rep_relaying_the_rejection_does_not_make_it_final(self, engine, line):
+        """These are the prospect's position, a condition or not a verdict at
+        all, so the prospect agreeing a day still takes them back."""
+        analysis = analyse(engine, (
+            "Rep: Thanks for taking the call.\nProspect: We're not interested.\n"
+            f"Rep: {line}\nProspect: Okay, Tuesday works.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+
+    def test_the_warning_attributes_the_quote_to_whoever_said_it(self, engine):
+        analysis = analyse(engine, (
+            "Rep: I know you said you're not interested, but could I show you?\n"
+            "Prospect: Okay, Tuesday works.\n"
+        ))
+        assert analysis.outcome.superseded_rejection.role is SpeakerRole.REP
+        warning = next(w for w in analysis.metadata.warnings if "not interested" in w)
+        assert warning.startswith('The rep said "not interested"')

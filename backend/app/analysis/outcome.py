@@ -17,6 +17,7 @@ from app.analysis.lexicons import (
     NEGATORS,
     OPT_OUT_PHRASES,
     OUTCOME_PHRASES,
+    RELAY_CUES,
     SLOT_AGREEMENT_PHRASES,
     SLOT_LEAD_INS,
     STOPWORDS,
@@ -120,6 +121,7 @@ _CLAUSE_BREAK = re.compile(
     r"|(?=\b(?:which|so|because|but|that's why)\b)",
     re.IGNORECASE,
 )
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])")
 
 
 class _Clause(NamedTuple):
@@ -131,8 +133,10 @@ class _Clause(NamedTuple):
     is_question: bool
 
 
-def _clause_of(text: str, match: PhraseMatch) -> _Clause:
-    parts = _CLAUSE_BREAK.split(text)
+def _clause_of(
+    text: str, match: PhraseMatch, breaks: re.Pattern[str] = _CLAUSE_BREAK
+) -> _Clause:
+    parts = breaks.split(text)
     clauses = [tokenize(part) for part in parts]
     start = 0
     for i, tokens in enumerate(clauses):
@@ -258,16 +262,57 @@ def _is_agreement(text: str, match: PhraseMatch) -> bool:
     )
 
 
+# The seller judging the prospect: "you're", "we're" or "your team is" not a fit.
+# "It's not a fit" is left out, because a rep says that just as readily when
+# repeating what the prospect told them.
+_SELLER_VERDICT = re.compile(
+    rf"\b(?:youre|you(?: guys| folks)? are|were|we are|your (?:\w+ ){{1,3}}(?:is|are))"
+    rf"{_HEDGE}$"
+)
+_FOR_THE_SELLER = re.compile(r"\b(?:for|fit) (?:us|our)\b")
+# Lead-ins that contain a relay cue but introduce the rep's own view.
+_OWN_VIEW = re.compile(r"\b(?:i (?:think|feel)|(?:with|tell|to) you)\b")
+
+
+def _is_seller_declining(text: str, match: PhraseMatch) -> bool:
+    """Whether the rep turned the prospect down, as opposed to relaying a "no".
+
+    Only the fit phrases qualify: "not interested" from a rep is the prospect's
+    position ("so you're not interested?"). Only a plain verdict counts, since
+    the prospect goes on to agree a day, which is what follows a rep relaying a
+    rejection far more often than a rep closing the deal.
+    """
+    if match.key != CallOutcomeLabel.NOT_A_FIT.value:
+        return False
+    sentence = _clause_of(text, match, _SENTENCE_BREAK)
+    if sentence.is_question or "if" in sentence.before:
+        return False
+
+    clause = _clause_of(text, match)
+    before = " ".join(clause.before)
+    verdict = _SELLER_VERDICT.search(before)
+    if verdict and verdict[0].startswith("were") and "we're" not in text.lower():
+        # tokenize() folds "we're" into "were": "some teams were not a fit".
+        verdict = None
+    judged = " ".join([*tokenize(match.phrase), *clause.after])
+    if verdict is None and not _FOR_THE_SELLER.search(judged):
+        return False
+    lead_in = before[:verdict.start()] if verdict else before
+    return (RELAY_CUES | NEGATORS).isdisjoint(_OWN_VIEW.sub("", lead_in).split())
+
+
 def _is_taken_back(
-    seg: TranscriptSegment, position: Position, agreements: dict[str, Position]
+    seg: TranscriptSegment, match: PhraseMatch, agreements: dict[str, Position]
 ) -> bool:
     """Whether a rejection was reversed later in the call by whoever holds it."""
     agreed: Position | None = None
     if seg.role is SpeakerRole.PROSPECT:
         agreed = agreements.get(seg.speaker.lower())
-    elif seg.role is SpeakerRole.REP:
+    elif seg.role is SpeakerRole.REP and not _is_seller_declining(seg.text, match):
+        # Relayed on behalf of a prospect. Their own words, if they said it
+        # themselves, are checked separately.
         agreed = max(agreements.values(), default=None)
-    return agreed is not None and agreed > position
+    return agreed is not None and agreed > (seg.index, match.start)
 
 
 def classify_outcome(transcript: Transcript) -> CallOutcome:
@@ -318,7 +363,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             evidence[label].append(found)
 
             if CallOutcomeLabel(label) in REJECTION_OUTCOMES:
-                if _is_taken_back(seg, (seg.index, match.start), agreements):
+                if _is_taken_back(seg, match, agreements):
                     taken_back.append(found)
                 else:
                     rejection_stands = True

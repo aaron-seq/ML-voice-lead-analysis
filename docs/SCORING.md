@@ -128,6 +128,15 @@ superseded only when all of these hold:
 | It **is** an agreement | The phrase must open its clause. "I don't think Tuesday works", "I'll see if Tuesday works" and "I told Gong Tuesday works" do not. |
 | Nobody **opted out** | "Take me off your list", "stop calling", "don't call" and the like are final whatever follows, including when the rep confirms them. "Tuesday works" may be the removal date. |
 
+**A rejection in the rep's words** can be two things. If the rep is deciding
+("you're not a fit for our enterprise plan", "that's too small for us"), it is
+the seller's call and the prospect cannot reverse it, even by agreeing a day;
+that includes a rep who declines one plan and then sells another. If the rep is
+relaying the prospect ("I know you said you're not interested, but ...", "so
+we're not a fit?") or supposing ("if you're under fifty seats ..."), any
+prospect agreeing a day afterwards reverses it. An ambiguous "it's not a fit" is
+read as relaying: the prospect did go on to agree a day.
+
 Known limits, all of which leave the call disqualified: "Tuesday at ten works",
 "next week works", "let's do Tuesday" and "Monday or Tuesday works" are not
 recognised, and of the question forms only Tuesday and Thursday exist in the

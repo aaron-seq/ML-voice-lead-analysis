@@ -331,6 +331,14 @@ SLOT_LEAD_INS: frozenset[str] = frozenset({
     "oh", "next", "this", "i", "think", "guess",
 })
 
+# Words before "you're not a fit" that show the rep is repeating, supposing or
+# denying it rather than deciding it. Negators do the same.
+RELAY_CUES: frozenset[str] = frozenset({
+    "you", "said", "told", "mentioned", "hear", "heard", "hearing", "know",
+    "get", "understand", "understood", "think", "thinks", "feel", "feels",
+    "felt", "assume", "worried", "if", "whether", "unless",
+})
+
 # Asking not to be contacted, or the rep confirming it. Wider than the opt-outs
 # in "not_interested" because these never create a rejection; they only stop
 # one from being taken back.

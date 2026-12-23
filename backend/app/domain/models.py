@@ -38,7 +38,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # - A rejection exchanged with another vendor ("the other vendor said we're not
 #   a fit") no longer disqualifies the call.
 # - The 1.2.0 override is much narrower: only the same prospect agreeing a named
-#   day takes a rejection back, and nothing takes back an opt-out.
+#   day takes a rejection back, and nothing takes back an opt-out or the seller
+#   declining the deal.
 ENGINE_VERSION = "1.3.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
