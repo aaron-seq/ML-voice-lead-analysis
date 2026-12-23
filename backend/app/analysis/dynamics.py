@@ -107,11 +107,14 @@ def build_turns(transcript: Transcript) -> list[Turn]:
     # it is collected, so the floats are non-optional from here on without an
     # `assert` -- which would be stripped under `python -O` and is flagged by
     # bandit as B101 precisely because it can vanish.
-    timed: list[tuple[float, float, TranscriptSegment]] = sorted(
+    timed: list[tuple[float, float, TranscriptSegment]] = [
         (seg.start_s, seg.end_s, seg)
         for seg in transcript.segments
         if seg.start_s is not None and seg.end_s is not None
-    )
+    ]
+    # Sorted on the times alone, so cues that tie keep their transcript order.
+    # Without the key, a tie compares the segments, which raises TypeError.
+    timed.sort(key=lambda cue: cue[:2])
     turns: list[Turn] = []
     for start_s, end_s, seg in timed:
         if turns and turns[-1].speaker == seg.speaker:
@@ -258,6 +261,8 @@ def _overlaps(turns: list[Turn]) -> tuple[int, int, float]:
             if overlap < _MIN_OVERLAP_S:
                 continue
             overtalk += overlap
+            if other.start_s == turn.start_s:
+                continue  # they started together, so neither cut in
             if other.role is SpeakerRole.REP and turn.role is SpeakerRole.PROSPECT:
                 by_rep += 1
             elif other.role is SpeakerRole.PROSPECT and turn.role is SpeakerRole.REP:

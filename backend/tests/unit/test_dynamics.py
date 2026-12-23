@@ -390,3 +390,38 @@ class TestOutOfOrderCues:
         )
         assert shuffled.interruptions_by_rep == ordered.interruptions_by_rep == 1
         assert shuffled.overtalk_seconds == ordered.overtalk_seconds
+
+
+class TestTiedTimings:
+    """Two people can share a cue's exact start and end. Sorting used to fall
+    through to comparing the segments themselves, which raised and failed the
+    whole call rather than just this block."""
+
+    TIED = (
+        ("00:00:00.000", "00:00:05.000", "Rep: Hello there how are you today"),
+        ("00:00:06.000", "00:00:09.000", "Rep: I wanted to ask you something"),
+        ("00:00:06.000", "00:00:09.000", "Prospect: Sorry, go ahead please"),
+        ("00:00:10.000", "00:00:14.000", "Rep: Thanks, how do you handle this"),
+    )
+
+    def test_cues_with_identical_timings_are_analysed(self):
+        assert analyse(*self.TIED).available is True
+
+    def test_tied_cues_keep_transcript_order(self):
+        turns = build_turns(infer_roles(parse_transcript(vtt(*self.TIED))))
+        assert [t.speaker for t in turns] == ["Rep", "Prospect", "Rep"]
+
+        swapped = (self.TIED[0], self.TIED[2], self.TIED[1], self.TIED[3])
+        turns = build_turns(infer_roles(parse_transcript(vtt(*swapped))))
+        assert [t.speaker for t in turns] == ["Rep", "Prospect", "Rep"]
+
+    def test_starting_at_the_same_instant_is_nobodys_interruption(self):
+        """Blaming whoever the file happens to list second would be a guess."""
+        result = analyse(
+            ("00:00:00.000", "00:00:06.000", "Prospect: What I meant to say was"),
+            ("00:00:00.000", "00:00:06.000", "Rep: Can I just check one thing"),
+            ("00:00:07.000", "00:00:09.000", "Prospect: Please do go ahead now"),
+        )
+        assert result.interruptions_by_rep == 0
+        assert result.interruptions_by_prospect == 0
+        assert result.overtalk_seconds == pytest.approx(6.0)
