@@ -91,6 +91,18 @@ class CallRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def commit(self) -> None:
+        """Make this request's writes permanent, audit events included.
+
+        Writers call this themselves. The session dependency also commits, but
+        only after the response has been sent, so relying on it would report
+        success for a write that can still fail.
+        """
+        await self._session.commit()
+
+    async def rollback(self) -> None:
+        await self._session.rollback()
+
     # -- mapping ----------------------------------------------------------
 
     @staticmethod
@@ -181,22 +193,13 @@ class CallRepository:
         call_id: str,
         status: AnalysisStatus,
         error: str | None = None,
-        commit: bool = False,
     ) -> None:
-        """Update a call's processing status.
-
-        ``commit`` exists for the failure path. The request-scoped session
-        rolls back when an exception propagates, which would erase the very
-        record that tells the user why their upload was rejected -- so the
-        failure state has to be committed before the exception is re-raised.
-        """
+        """Update a call's processing status."""
         record = await self._require(call_id)
         record.status = status.value
         record.error = error
         record.updated_at = utcnow()
         await self._session.flush()
-        if commit:
-            await self._session.commit()
 
     async def update_metadata(
         self,
@@ -224,7 +227,9 @@ class CallRepository:
     # -- reads ------------------------------------------------------------
 
     async def _require(self, call_id: str) -> CallRecord:
-        record = await self._session.get(CallRecord, call_id)
+        # Always re-read: another request may have edited or deleted the call
+        # since this session last saw it, for one while it was being analysed.
+        record = await self._session.get(CallRecord, call_id, populate_existing=True)
         if record is None:
             raise NotFoundError(f"Call '{call_id}' not found", call_id=call_id)
         return record
@@ -238,8 +243,11 @@ class CallRepository:
     def _apply_filters(self, stmt: Select, filters: CallFilter) -> Select:
         if filters.search:
             # ILIKE is Postgres-only; lower() works on both supported dialects.
-            pattern = f"%{filters.search.lower()}%"
-            stmt = stmt.where(func.lower(CallRecord.title).like(pattern))
+            stmt = stmt.where(
+                func.lower(CallRecord.title).contains(
+                    filters.search.lower(), autoescape=True
+                )
+            )
         if filters.bands:
             stmt = stmt.where(CallRecord.lead_band.in_([b.value for b in filters.bands]))
         if filters.statuses:
@@ -290,6 +298,10 @@ class CallRepository:
 
         column = SORTABLE.get(sort_by, CallRecord.created_at)
         order = column.desc() if sort_desc else column.asc()
+        if column.expression.nullable:
+            # Failed calls have no score: last on both databases, which disagree
+            # by default. Not for other columns, where it would rule out the index.
+            order = order.nulls_last()
 
         stmt = self._apply_filters(select(CallRecord), filters)
         # Tie-break on id so pagination is stable when the sort column has

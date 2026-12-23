@@ -8,9 +8,9 @@ growing HTTP concerns.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Generic, TypeVar
+from typing import Annotated, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.domain.models import (
     AnalysisStatus,
@@ -25,6 +25,26 @@ T = TypeVar("T")
 
 MAX_TITLE_LENGTH = 200
 MAX_TAGS = 20
+
+
+def _refuse_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("must not contain NUL characters")
+    return value
+
+
+# Text that reaches a database column or comparison. PostgreSQL has no way to
+# represent NUL, so it is refused here rather than failing halfway through.
+DbText = Annotated[str, AfterValidator(_refuse_nul)]
+
+
+def clean_tags(tags: list[str]) -> list[str]:
+    cleaned = [t.strip()[:40] for t in tags if t and t.strip()]
+    # Preserve order while removing duplicates.
+    return list(dict.fromkeys(cleaned))
+
+
+Tags = Annotated[list[str], Field(max_length=MAX_TAGS), AfterValidator(clean_tags)]
 
 
 class PageMeta(BaseModel):
@@ -95,24 +115,17 @@ class CallDetailResponse(BaseModel):
 class CreateCallRequest(BaseModel):
     """Submit a transcript as JSON. For files, use the multipart endpoint."""
 
-    title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH)
+    title: DbText = Field(min_length=1, max_length=MAX_TITLE_LENGTH)
     transcript: str = Field(min_length=1, description="Raw transcript in any "
                                                       "supported format")
-    owner: str | None = Field(None, max_length=128)
-    tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS)
-
-    @field_validator("tags")
-    @classmethod
-    def _clean_tags(cls, tags: list[str]) -> list[str]:
-        cleaned = [t.strip()[:40] for t in tags if t and t.strip()]
-        # Preserve order while removing duplicates.
-        return list(dict.fromkeys(cleaned))
+    owner: DbText | None = Field(None, max_length=128)
+    tags: Tags = Field(default_factory=list)
 
 
 class UpdateCallRequest(BaseModel):
-    title: str | None = Field(None, min_length=1, max_length=MAX_TITLE_LENGTH)
-    owner: str | None = Field(None, max_length=128)
-    tags: list[str] | None = Field(None, max_length=MAX_TAGS)
+    title: DbText | None = Field(None, min_length=1, max_length=MAX_TITLE_LENGTH)
+    owner: DbText | None = Field(None, max_length=128)
+    tags: Tags | None = None
 
 
 class AnalyseTextRequest(BaseModel):

@@ -7,6 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -72,6 +74,36 @@ async def create_schema() -> None:
     engine = _require_engine()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+    if engine.dialect.name == "postgresql":
+        await _drop_audit_foreign_key(engine)
+
+
+async def _drop_audit_foreign_key(engine: AsyncEngine) -> None:
+    """Stop an existing database from blanking the audit log.
+
+    Tables created by 1.0 have a foreign key that sets ``audit_events.call_id``
+    to NULL when the call is deleted, and ``create_all`` never alters a table.
+    SQLite does not enforce foreign keys, so it was never affected.
+    """
+    async with engine.connect() as connection:
+        keys = await connection.run_sync(
+            lambda sync: inspect(sync).get_foreign_keys("audit_events")
+        )
+    if not keys:
+        return
+    try:
+        async with engine.begin() as connection:
+            # Do not hang startup, or queue writers, behind a running backup.
+            await connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await connection.execute(text(
+                "ALTER TABLE audit_events "
+                "DROP CONSTRAINT IF EXISTS audit_events_call_id_fkey"
+            ))
+    except DBAPIError as exc:
+        logger.warning(
+            "Could not drop audit_events_call_id_fkey, so the audit log will lose "
+            "the ids of deleted calls. See docs/OPERATIONS.md: %s", exc.orig,
+        )
 
 
 async def dispose_engine() -> None:
@@ -111,8 +143,6 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 
 
 async def check_health() -> tuple[bool, str]:
-    from sqlalchemy import text
-
     try:
         engine = _require_engine()
         async with engine.connect() as connection:

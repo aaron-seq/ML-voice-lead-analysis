@@ -20,19 +20,26 @@ from app.api.deps import (
     SettingsDep,
 )
 from app.api.schemas import (
+    MAX_TAGS,
     AnalyseTextRequest,
     AnalyseTextResponse,
     CallDetailResponse,
     CallSummaryResponse,
     CreateCallRequest,
+    DbText,
     PageMeta,
     PaginatedResponse,
     UpdateCallRequest,
+    clean_tags,
 )
 from app.core.errors import NotFoundError, ValidationError
 from app.db.repository import SORTABLE, CallFilter
 from app.domain.models import AnalysisStatus, CallOutcomeLabel, LeadBand, Transcript
-from app.services.ingestion import IngestionService, derive_title
+from app.services.ingestion import (
+    IngestionService,
+    analyse_transcript,
+    derive_title,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["Calls"])
@@ -61,11 +68,11 @@ async def list_calls(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     sort_by: Annotated[str, Query()] = "created_at",
     sort_desc: Annotated[bool, Query()] = True,
-    search: Annotated[str | None, Query(max_length=200)] = None,
+    search: Annotated[DbText | None, Query(max_length=200)] = None,
     band: Annotated[list[LeadBand] | None, Query()] = None,
     call_status: Annotated[list[AnalysisStatus] | None, Query(alias="status")] = None,
     outcome: Annotated[list[CallOutcomeLabel] | None, Query()] = None,
-    owner: Annotated[str | None, Query(max_length=128)] = None,
+    owner: Annotated[DbText | None, Query(max_length=128)] = None,
     min_score: Annotated[float | None, Query(ge=0, le=100)] = None,
     max_score: Annotated[float | None, Query(ge=0, le=100)] = None,
     created_after: Annotated[datetime | None, Query()] = None,
@@ -154,8 +161,8 @@ async def upload_call(
     blobs: BlobStoreDep,
     settings: SettingsDep,
     file: Annotated[UploadFile, File(description="Transcript: .txt, .json, .vtt, .srt")],
-    title: Annotated[str | None, Form(max_length=200)] = None,
-    owner: Annotated[str | None, Form(max_length=128)] = None,
+    title: Annotated[DbText | None, Form(max_length=200)] = None,
+    owner: Annotated[DbText | None, Form(max_length=128)] = None,
     tags: Annotated[str | None, Form(description="Comma-separated")] = None,
 ) -> CallDetailResponse:
     """Ingest and analyse an uploaded transcript file.
@@ -178,6 +185,10 @@ async def upload_call(
     if not content.strip():
         raise ValidationError("Uploaded file is empty")
 
+    tag_list = clean_tags((tags or "").split(","))
+    if len(tag_list) > MAX_TAGS:
+        raise ValidationError(f"At most {MAX_TAGS} tags are allowed")
+
     service = IngestionService(repo, blobs, engine, audit)
     call = await service.ingest(
         content=content,
@@ -185,7 +196,7 @@ async def upload_call(
         principal_id=principal.id,
         filename=file.filename,
         owner=owner,
-        tags=[t.strip() for t in tags.split(",") if t.strip()] if tags else None,
+        tags=tag_list,
     )
     return CallDetailResponse.model_validate(call, from_attributes=True)
 
@@ -211,8 +222,8 @@ async def analyse_only(
             "Transcript exceeds the maximum size",
             max_bytes=settings.max_upload_bytes,
         )
-    transcript, analysis = engine.analyse_text(
-        payload.transcript, call_id=payload.call_id
+    transcript, analysis = await analyse_transcript(
+        engine, payload.transcript, payload.call_id
     )
     return AnalyseTextResponse(analysis=analysis, transcript=transcript)
 
@@ -260,9 +271,18 @@ async def update_call(
     payload: UpdateCallRequest,
     principal: RequireAnalyst,
     repo: CallRepoDep,
+    audit: AuditRepoDep,
+    engine: EngineDep,
+    blobs: BlobStoreDep,
 ) -> CallSummaryResponse:
-    call = await repo.update_metadata(
-        call_id, title=payload.title, owner=payload.owner, tags=payload.tags
+    """Change the title, owner or tags. Audited."""
+    service = IngestionService(repo, blobs, engine, audit)
+    call = await service.update(
+        call_id,
+        principal.id,
+        title=payload.title,
+        owner=payload.owner,
+        tags=payload.tags,
     )
     return CallSummaryResponse.from_domain(call)
 

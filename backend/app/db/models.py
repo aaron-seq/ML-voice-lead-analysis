@@ -23,7 +23,6 @@ from sqlalchemy import (
     JSON,
     DateTime,
     Float,
-    ForeignKey,
     Index,
     Integer,
     String,
@@ -31,7 +30,7 @@ from sqlalchemy import (
     TypeDecorator,
 )
 from sqlalchemy.engine import Dialect
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.domain.models import AnalysisStatus, utcnow
 
@@ -151,9 +150,6 @@ class AuditEvent(Base):
     )
     principal: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    call_id: Mapped[str | None] = mapped_column(
-        String(64), ForeignKey("calls.id", ondelete="SET NULL")
-    )
+    # Not a foreign key: the event has to go on naming a call that is deleted.
+    call_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
-
-    call: Mapped[CallRecord | None] = relationship()
