@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import traceback
 from pathlib import Path
 
@@ -162,6 +163,25 @@ class TestSettingsInvariants:
         message = str(exc.value)
         fragments = {VALID_KEY[i:i + 6] for i in range(len(VALID_KEY) - 5)}
         assert not [f for f in fragments if f in message]
+
+    @pytest.mark.parametrize("host", ["db", "db:5432"])
+    @pytest.mark.parametrize("password", ["s3cr@7x9", "s3c@r3t:w0rd", "s3cr@7x9:99"])
+    def test_an_unescaped_database_password_is_refused_without_repeating_it(
+        self, monkeypatch, password, host
+    ):
+        monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://u:{password}@{host}/d")
+        monkeypatch.setenv("RATE_LIMIT_BACKEND", "postgres")
+        with pytest.raises(ValueError, match="percent-encoded") as exc:
+            Settings(_env_file=None)
+        # As printed at startup, chained exceptions included.
+        printed = "".join(traceback.format_exception(exc.value))
+        assert not [part for part in re.split("[@:]", password) if part in printed]
+        # Nor is another setting blamed for it.
+        assert exc.value.error_count() == 1
+
+    def test_an_escaped_database_password_is_accepted(self):
+        url = "postgresql+asyncpg://u:s3c%40r3t%3Aw0rd@db:5432/d"
+        assert Settings(database_url=url).database_url == url
 
     def test_no_signing_secret_is_declared(self):
         """A setting that nothing reads is fabricated functionality.

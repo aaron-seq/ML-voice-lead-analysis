@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
-# PostgreSQL only. Held to the end of a transaction that creates tables, because
-# IF NOT EXISTS is not atomic: of several workers starting on an empty database,
-# one could fail and stop. The number is arbitrary.
+# Held to the end of a transaction that creates tables, because looking for a table
+# and creating it are two steps: of several workers starting on an empty database,
+# one could fail and stop. For PostgreSQL; the number is arbitrary.
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(724139041)"
 
 
@@ -77,11 +77,12 @@ async def create_schema() -> None:
     populated database should go through Alembic -- see docs/OPERATIONS.md.
     """
     engine = _require_engine()
+    is_postgres = engine.dialect.name == "postgresql"
     async with engine.begin() as connection:
-        if engine.dialect.name == "postgresql":
-            await connection.exec_driver_sql(SCHEMA_LOCK)
+        lock = SCHEMA_LOCK if is_postgres else "BEGIN IMMEDIATE"
+        await connection.exec_driver_sql(lock)
         await connection.run_sync(Base.metadata.create_all)
-    if engine.dialect.name == "postgresql":
+    if is_postgres:
         await _drop_audit_foreign_key(engine)
 
 

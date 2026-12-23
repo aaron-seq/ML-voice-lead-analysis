@@ -28,7 +28,7 @@ _WARNING_INTERVAL_S = 60.0
 # Unlogged: skipping the write-ahead log makes this cheap, and all a crash
 # loses is the last minute of counts.
 _CREATE = (
-    "CREATE UNLOGGED TABLE IF NOT EXISTS rate_limits ("
+    "CREATE UNLOGGED TABLE rate_limits ("
     "principal_id text PRIMARY KEY, hits timestamptz[] NOT NULL)"
 )
 
@@ -70,7 +70,11 @@ class PostgresRateLimiter:
         engine = self._engine.execution_options(isolation_level="READ COMMITTED")
         async with engine.begin() as connection:
             await connection.exec_driver_sql(SCHEMA_LOCK)
-            await connection.exec_driver_sql(_CREATE)
+            # Looked up first, because IF NOT EXISTS needs the right to create
+            # tables even when there is nothing to create.
+            exists = text("SELECT to_regclass('rate_limits') IS NOT NULL")
+            if not await connection.scalar(exists):
+                await connection.exec_driver_sql(_CREATE)
 
     async def close(self) -> None:
         await self._engine.dispose()

@@ -1,4 +1,4 @@
-"""Behaviour that only shows when several workers share one PostgreSQL."""
+"""Behaviour that only shows when several workers share one database."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core import rate_limit
@@ -25,7 +25,6 @@ needs_postgres = pytest.mark.skipif(
 )
 
 
-@needs_postgres
 class TestSchemaCreation:
     async def test_workers_starting_together_on_an_empty_database(self, database_url):
         session_module._engine = None
@@ -92,6 +91,18 @@ class TestSharedRateLimit:
         assert all(1 <= r.context["retry_after_seconds"] <= 60 for r in refused)
         # Without this the test could pass on two in-process budgets.
         assert not fallback_warnings()
+
+    async def test_an_existing_table_needs_no_right_to_create_one(self, limiters):
+        """PostgreSQL checks that right before IF NOT EXISTS. A read-only
+        transaction refuses CREATE TABLE in the same way."""
+        limiter, _ = await limiters(1)
+
+        @event.listens_for(limiter._engine.sync_engine, "connect")
+        def read_only(connection, _):
+            connection.cursor().execute("SET default_transaction_read_only = on")
+
+        await limiter._engine.dispose()
+        await limiter.create_table()
 
     async def test_budgets_are_per_principal(self, limiters):
         first, second = await limiters(1)

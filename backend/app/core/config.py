@@ -172,10 +172,29 @@ class Settings(EngineSettings):
             return [item.strip() for item in stripped.split(",") if item.strip()]
         return value
 
+    @field_validator("database_url")
+    @classmethod
+    def _valid_database_url(cls, value: str) -> str:
+        """Refuse a URL that the driver would misread, without repeating it: the
+        parser's own message quotes part of the password."""
+        from sqlalchemy.engine import make_url  # `analyse` runs without it.
+
+        try:
+            misread = "@" in (make_url(value).host or "")
+        except Exception:
+            misread = True
+        if misread:
+            raise ValueError(
+                "DATABASE_URL cannot be read. Special characters in the password "
+                "must be percent-encoded, for example '@' as %40"
+            ) from None
+        return value
+
     @field_validator("rate_limit_backend")
     @classmethod
     def _shared_limit_needs_postgres(cls, value: str, info: ValidationInfo) -> str:
-        url = info.data.get("database_url", "")
+        # Absent when the URL itself was refused, which is error enough.
+        url = info.data.get("database_url", "postgresql")
         if value == "postgres" and not url.startswith("postgresql"):
             raise ValueError("'postgres' needs a PostgreSQL DATABASE_URL")
         return value
