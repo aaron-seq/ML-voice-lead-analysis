@@ -298,13 +298,20 @@ def _clean_lines(content: str) -> list[str]:
 
 def _reads_as_name(label: str) -> bool:
     """False for the start of a sentence, such as "and the thing is: price"."""
-    if label.startswith("+"):
-        return True
+    if "+" in label:
+        return label.startswith("+")
     words = [word.strip("\"\u201c\u201d',.()") or word for word in label.split()]
     opens_a_sentence = words[0].lower() in STOPWORDS
     if len(label) > 40 or any(mark in label for mark in ",\"\u201c\u201d"):
-        # "Karel Novák, CFO", but not "We need three things, honestly".
-        return not opens_a_sentence and words[0][0].isupper() and words[-1][0].isupper()
+        # "Karel Novák, CFO" or "Ann Lee, head of ops", but not "We need three
+        # things, honestly" or "Gong, Outreach and HubSpot".
+        name = label.partition(",")[0].split()
+        return not (
+            opens_a_sentence
+            or "and" in words
+            or any(word[0].islower() for word in (words[0], name[-1]))
+            or (words[-1][0].islower() and len(name) < 2)
+        )
     return (
         len(words) == 1
         or not (words[0][0].islower() or words[-1][0].islower())
@@ -326,15 +333,24 @@ def _find_turns(pattern: re.Pattern[str], lines: list[str]) -> dict[int, re.Matc
         m["speaker"][0].islower() for m in recurring.values()
     )
 
-    def is_speaker(match: re.Match[str]) -> bool:
+    on_own_line = any(not m["text"] for m in recurring.values())
+
+    def is_speaker(i: int, match: re.Match[str]) -> bool:
         name = match["speaker"]
         return (
-            bool(match["text"] or match["ts"])
+            bool(match["text"] or match["ts"] or on_own_line)
             and _reads_as_name(name)
             and not (capitalised and name[0].islower())
+            # "Honestly, Dana: ..." may be the middle of a wrapped sentence.
+            and not ("," in name and not match["ts"] and i and _runs_on(lines[i - 1]))
         )
 
-    return {i: m for i, m in matches.items() if i in recurring or is_speaker(m)}
+    return {i: m for i, m in matches.items() if i in recurring or is_speaker(i, m)}
+
+
+def _runs_on(line: str) -> bool:
+    """Whether a line stops in the middle of a sentence."""
+    return bool(line) and line[-1] not in ".?!:\u2026\"\u201d')-\u2014"
 
 
 def _without_times_in_speech(

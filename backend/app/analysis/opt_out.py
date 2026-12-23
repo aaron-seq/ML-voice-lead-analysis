@@ -17,7 +17,10 @@ from app.analysis.text import PhraseMatch
 
 _REACH = r"(?:call|ring|phone|contact|email|text)"
 _REACHING = r"(?:calling|ringing|phoning|contacting|emailing|texting)"
-_ME = r"(?:me|us|here|this number|(?:my|our) (?:number|phone|mobile|cell|office|team))"
+_ME = (
+    r"(?:me|us|here|(?:my|our|this) (?:number|phone|cell phone|mobile|cell|line|office"
+    r"|home|house|team|company|business|shop))"
+)
 
 # After "don't call me": a limit on when, or something to send, is no opt-out.
 _NOT_LIMITED = (
@@ -29,19 +32,25 @@ _NOT_LIMITED = (
     r"|september|october|november|december))\b)"
 )
 # After "don't call" with nobody named: only what makes it a request.
-_REQUEST = r"(?=$| (?:again|anymore|any more|ever|back|please|or|and|at all)\b)"
+_REQUEST = (
+    r"(?=$| (?:again|anymore|any more|ever|back|please|now|or|and|at all|so often"
+    r"|every (?:day|week|month))\b)"
+)
 _LIST = (
     r"(?:your|the|our|this|that|these|any|all|every|whatever) (?:\w+ ){0,3}"
     r"(?:lists?|database|books|records|sheet|system)"
 )
-_DETAILS = r"(?:my|our) (?:\w+ )?(?:number|details|name|email|contact info)"
+_DETAILS = (
+    r"(?:(?:my|our) (?:\w+ )?(?:number|details|name|email|email address|contact info"
+    r"|information)|this number|our company)"
+)
 
 # Somebody describing what others do, or refuse to do.
 _NOT_A_HABIT = "".join(
     rf"(?<!\b{who} )"
     for who in (
         "i", "we", "they", "who", "why", "people", "customers", "vendors",
-        "suppliers", "providers",
+        "suppliers", "providers", "leads", "reps", "clients", "users", "agents",
     )
 )
 _NOT_ABOUT_OTHERS = "".join(
@@ -53,24 +62,49 @@ _PROSPECT_OPT_OUT = re.compile("|".join((
     rf"{_NOT_A_HABIT}\b(?:dont|do not|not to|(?<!\byou )never)"
     rf"(?:(?: you)? (?:ever|dare)| please)*"
     rf" {_REACH}(?: (?:or|and) {_REACH})?(?: {_ME}\b{_NOT_LIMITED}|{_REQUEST})",
-    r"\bnot to be (?:called|contacted|emailed)\b",
+    r"\bnot (?:(?:wish|want|like) )?to be (?:called|contacted|emailed)\b",
+    rf"\bnot (?:to )?{_REACH} {_ME} (?:again|anymore|any more)\b",
+    rf"\b(?:dont|do not) want (?:you|anyone|anybody)(?: \w+)? {_REACHING}\b",
+    r"\bstop (?:your|the|these|with the) (?:calls|emails)\b",
+    r"\bstop (?:bothering|harassing|spamming) (?:me|us)\b",
     # "I don't want any more calls", but not "... calls going unanswered".
     r"\b(?:dont|do not|not) want (?:(?:you|to|be|get|receive|any|more|anymore|your"
-    r"|these|further) )*(?:calls?|calling|called|contact|contacted|emails?|emailed)"
+    r"|these|further|sales|cold|marketing) )*"
+    r"(?:calls?|calling|called|contact|contacted|emails?|emailed)"
     r"(?=$| (?:from|again|anymore|any more|please|at all|or|and|me|us)\b)",
-    r"\bno more (?:calls|emails|contact)(?=$| (?:please|from|or|and|to (?:me|us))\b)",
+    r"\bno (?:more|further) (?:(?:sales|cold|marketing) )?(?:calls|emails|contact)"
+    r"(?=$| (?:please|from|or|and|to (?:me|us))\b)",
     rf"(?<!nt )(?<!not ){_NOT_ABOUT_OTHERS}\b(?:stop|quit) {_REACHING}"
     rf"(?: (?:or|and) {_REACHING})? {_ME}\b",
     # Without "me" it needs a listener: "we had to stop calling" is their own story.
     rf"(?:^(?:(?!(?:i|we|they|he|she)\b)\w+ ){{0,6}}|\byou (?:\w+ ){{0,4}})"
     rf"(?:stop|quit) {_REACHING}{_REQUEST}",
-    rf"\btak(?:e|ing) (?:me|us|{_DETAILS}) off"
+    rf"\b(?:tak(?:e|ing)|get|cross|strike) (?:me|us|{_DETAILS}) (?:off|out)(?: of)?"
     rf"(?=$| (?:please|now|immediately|{_LIST})\b)",
-    rf"\b(?:remove|delete|erase) (?:me|us|{_DETAILS})\b",
+    rf"\b(?:remove|delete|erase) (?:me|us|{_DETAILS})"
+    rf"(?=$| (?:please|now|immediately|completely|and (?:dont|do not|never|stop))\b"
+    r"| from (?:your|these|all|any|(?:\w+ ){0,3}(?:lists?|database|records|system))\b)",
+    # "I asked to be taken off your list", "have me removed from your database".
+    rf"\b(?:i|we|id|wed|me|us)\b(?: \w+){{0,5}} (?:taken off|removed from)(?: of)?"
+    rf" {_LIST}\b",
+    # The seller's do-not-call list. "Is it a problem that we're on ..." is not one.
+    rf"\b(?:put|add) (?:me|us|{_DETAILS}) (?:on|to) (?:\w+ ){{1,3}}do not"
+    r" (?:call|contact)\b",
+    r"\b(?:i want to be|im|i am|^were|^we are) on (?:\w+ ){1,3}do not call"
+    r" (?:list|registry)\b",
+    r"^(?:(?:please|just|and|so|no|ok|then) )*(?:dont|do not|never) (?:ever )?"
+    r"(?:reach out|follow up|bother (?:calling|emailing))"
+    r"(?: back| (?:to |with )?(?:me|us))?(?=$| (?:again|anymore|any more|please)\b)",
+    r"\b(?:stop|quit) (?:reaching out"
+    r"|sending (?:me|us) (?:\w+ )?(?:emails?|texts?|messages))"
+    r"(?=$| (?:to (?:me|us)|please)\b)",
+    rf"\bi said (?:stop|quit) {_REACHING}\b",
+    r"\b(?:dont|do not) want to hear from (?:you|your)\b",
+    r"\bopt (?:me|us) out\b",
     r"\bunsubscribe (?:me|us)\b|^(?:please |just )*unsubscribe$",
     r"\b(?:i|we|id|wed) (?:\w+ ){0,3}(?:opt out|unsubscribe)"
     r"(?=$| (?:please|now|(?:from|of) (?:your|these|this|all|any|further))\b)",
-    r"\b(?:lose|forget) (?:my|our|this) number\b",
+    r"^(?:\w+ ){0,3}?(?<!will we )(?<!to )(?<!ill )(?:lose|forget) (?:my|this) number\b",
     r"(?<!nt )\bleave (?:me|us) alone\b",
 )))
 
@@ -79,7 +113,8 @@ _REP_CONFIRMS = re.compile(
     r"^(?!.*\b(?:if|unless|whether|or|should|shall|can|could|want|like)\b).*"
     r"\b(?:(?:take|taking|taken) (?:you|your \w+) off"
     r"|(?:remove|removing|removed) (?:you|your \w+) from)"
-    rf" {_LIST}\b"
+    r" (?:our|my|the|this|that|any|all|every) (?:(?:call|calling|contact|mailing|email"
+    r"|marketing|phone) )?(?:lists?|database|books|records|system)\b"
 )
 
 

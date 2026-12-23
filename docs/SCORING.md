@@ -76,7 +76,7 @@ stays disqualified.
   "our current tool doesn't fit".
 - **Supposed or denied.** "I wouldn't say we're not interested", "if you're not
   interested, I'll hang up".
-- **"No, thank you" after agreeing a day**, when the rep asked "anything else?" or
+- **"No, thank you" once a meeting is booked**, when the rep asked "anything else?" or
   had just thanked them. To "shall I send the invite?" it is a refusal.
 
 **Requests not to be contacted** ("stop calling me", "take us off your list", "remove
@@ -103,8 +103,11 @@ the quote, and a warning names who said it.
 - *Stays disqualified:* a rep asking "so you're not interested?" whatever the answer,
   vendors known only by name ("Datadog said we're not a
   fit"), and "let's do Tuesday", "Tuesday at ten works" or "next week works".
+- *Disqualified by mistake:* a limited request, such as "don't call me at lunch" or "we
+  need our vendor to stop emailing us".
 - *Refusal missed:* wordings the list does not have, such as "we'll pass" or "I'd
-  rather you didn't ring".
+  rather you didn't ring". A day that is agreed and then called off still counts as
+  booked, unless they had turned the deal down before.
 
 ## Which side each speaker is on
 

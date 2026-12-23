@@ -15,6 +15,7 @@ from functools import cached_property
 from itertools import groupby, islice, pairwise
 from typing import NamedTuple
 
+from app.analysis.diarization import role_from_label
 from app.analysis.lexicons import (
     LISTENER_TOKENS,
     NEGATORS,
@@ -233,7 +234,13 @@ def _is_supposed_or_denied(said: _Utterance, match: PhraseMatch) -> bool:
         return False
     # Only what they already have can stop fitting: "it doesn't fit us any more".
     after = " ".join(clause.after)
-    return bool(_WHAT_THEY_USE.search(before)) or after.endswith(("any more", "anymore"))
+    return bool(_WHAT_THEY_USE.search(before)) or (
+        # "Your tool" or "this" is ours, and "not a fit any more" does not say what.
+        after.endswith((" any more", " anymore"))
+        and match.phrase == "doesn't fit"
+        and len(clause.after) > 3
+        and {"your", "yours", "this", "that"}.isdisjoint(clause.before)
+    )
 
 
 # Issue #40: "the other vendor said we're not a fit" and "we told the incumbent
@@ -420,7 +427,9 @@ def _is_taken_back(
 _EXTRA = frozenset({
     "anything", "anyone", "else", "other", "more", "further", "questions",
 })
-_ENDS_IN_THANKS = re.compile(r"(?:^|[.!?,]\s+)(?:thank you|thanks)\b[^.!?]*[.!]?$", re.I)
+_ENDS_IN_THANKS = re.compile(
+    r"(?:^|[.!?,]\s+)(?:thank you|thanks)\b[^.!?]{0,200}[.!]?$", re.IGNORECASE
+)
 # A reply comes within a few segments. The bound keeps long calls linear.
 _REPLY_WITHIN = 50
 
@@ -434,13 +443,18 @@ def _polite_closes(
     has to come in the turn the speaker agreed the day in, or answer that kind of
     question in their next one. Anything else may be a change of mind.
 
-    "Thank you for your time." / "No, thank you!" returns the thanks.
+    "Thank you for your time." / "No, thank you!" returns the thanks, once a meeting
+    is booked. Before that, the thanks may close the pitch that is being refused.
     """
-    closes: dict[int, Position] = {
-        reply.index: (reply.index, -1)
-        for seg, reply in pairwise(transcript.segments)
-        if seg.speaker != reply.speaker and _ENDS_IN_THANKS.search(seg.text)
-    }
+    closes: dict[int, Position] = {}
+    booked = False
+    for seg, reply in pairwise(transcript.segments):
+        booked = booked or any(
+            found.key == CallOutcomeLabel.MEETING_BOOKED.value
+            for found in _OUTCOME_MATCHER.find(tokenize(seg.text))
+        )
+        if booked and seg.speaker != reply.speaker and _ENDS_IN_THANKS.search(seg.text):
+            closes[reply.index] = (reply.index, -1)
     for speaker, agreed in agreements.items():
         nearby = islice(transcript.segments, agreed[0], agreed[0] + _REPLY_WITHIN)
         turns = [
@@ -480,7 +494,11 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     for seg in segments:
         said = _Utterance(seg)
         opt_outs: list[PhraseMatch] = []
-        if seg.role is not SpeakerRole.REP:
+        if (
+            seg.role is not SpeakerRole.REP
+            # A guessed seller may be the prospect who picked up the phone.
+            or role_from_label(seg.speaker) is None
+        ):
             opt_outs += said.opt_outs(by_rep=False)
         if seg.role is not SpeakerRole.PROSPECT:
             opt_outs += said.opt_outs(by_rep=True)
@@ -498,7 +516,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
                 or _is_supposed_or_denied(said, match)
                 or _is_between_prospect_and_vendor(said, match)
                 or (
-                    match.phrase == "no thank you"
+                    match.phrase in {"no thank you", "no thanks"}
                     and polite.get(seg.index, _NEVER) < (seg.index, match.start)
                 )
             ):

@@ -601,3 +601,23 @@ class TestDeclaredTitles:
         assert [s.role for s in transcript.segments] == [
             SpeakerRole.REP, SpeakerRole.PROSPECT,
         ]
+
+
+class TestSpeechIsNotANewSpeaker:
+    @pytest.mark.parametrize("line", [
+        "Honestly, Dana: it's the price.",
+        "Gong, Outreach and HubSpot: they never call us back.",
+        "Reach me on +420 777 123 456: any time.",
+    ])
+    def test_in_the_middle_of_a_wrapped_sentence(self, line):
+        parsed = turns(f"Rep: Go on.\nProspect: So the thing is\n{line}\nRep: I see.\nProspect: Yes.\n")
+        assert parsed[1] == ("Prospect", f"So the thing is {line}")
+
+    def test_a_title_in_lower_case(self):
+        parsed = turns("Rep: Hi.\nAna: Hello.\nAnn Lee, head of ops: Not for us.\nRep: OK.\nAna: Bye.\n")
+        assert parsed[2] == ("Ann Lee, head of ops", "Not for us.")
+
+    def test_one_label_on_a_line_of_its_own(self):
+        assert turns("Rep:\nHi.\n\nAna:\nHello.\n\nBob:\nNot for us.\n\nRep:\nOK.\n\nAna:\nBye.\n")[2] == (
+            "Bob", "Not for us."
+        )

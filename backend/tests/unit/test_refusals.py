@@ -226,3 +226,83 @@ class TestEvidence:
         assert len(quote) <= 230
         assert quote.startswith("…")
         assert quote.endswith("…")
+
+
+class TestWhoeverPicksUpThePhone:
+    """Roles guessed from the talk are often swapped on short cold calls, because
+    the prospect is the one who asks the questions."""
+
+    @pytest.mark.parametrize(("prospect", "rep"), [("spk_0", "spk_1"), ("Ann", "Dana")])
+    @pytest.mark.parametrize("words", [
+        "Stop calling me.", "No. Take me off your list.", "Unsubscribe me, please.",
+    ])
+    def test_a_guessed_seller_can_opt_out(self, engine, prospect, rep, words):
+        _, analysis = engine.analyse_text(
+            f"{prospect}: Hello?\n{rep}: Hi, it's Dana from Acme.\n"
+            f"{prospect}: What are you selling?\n{rep}: Phones.\n{prospect}: {words}\n",
+            "x",
+        )
+        assert is_refused(analysis)
+
+    def test_thanks_at_the_start_do_not_make_a_refusal_polite(self, analyse):
+        assert is_refused(analyse(
+            "Rep: Hi, it's Dana from Acme, thanks for taking my call.",
+            "Prospect: No, thank you.",
+        ))
+        assert is_refused(analyse(
+            "Rep: I'd love to show you a demo next week. Thank you.",
+            "Prospect: No, thank you.",
+        ))
+
+
+class TestEverydayWordings:
+    @pytest.mark.parametrize("words", [
+        "Take me off of your list.", "I said stop calling.", "You can stop calling now.",
+        "Stop calling this office.", "Stop calling my business.",
+        "Stop calling every day.", "Put me on your do not call list.",
+        "I asked to be removed from your list.", "Take this number off your list.",
+        "Please stop sending me emails.", "I don't want to hear from you again.",
+        "Opt me out, please.", "No more sales calls, please.",
+        "Please don't reach out again.", "We don't want any sales calls.",
+        "Don't bother calling again.", "Remove our company from your list.",
+        "I told you people not to call me again.", "I don't want you guys calling me.",
+        "Stop your calls.", "Stop spamming us.", "We do not wish to be contacted.",
+    ])
+    def test_requests_not_to_be_contacted(self, analyse, words):
+        assert is_refused(analyse(
+            "Rep: Great, shall I send the invite for Tuesday?", f"Prospect: {words}"
+        ))
+
+    @pytest.mark.parametrize("words", [
+        "No thanks.", "We aren't interested.", "We're no longer interested.",
+        "This is not a good fit.", "It isn't a fit for us.",
+        "Your tool doesn't fit us anymore.", "This is not a fit any more.",
+    ])
+    def test_refusals(self, analyse, words):
+        assert is_refused(analyse("Rep: Would you like a demo?", f"Prospect: {words}"))
+
+    @pytest.mark.parametrize("words", [
+        "Our leads do not call us back.", "We don't want to lose our number.",
+        "Can you remove us from the trial plan and put us on the paid one?",
+        "Our support reps never call us back.", "I always forget our number.",
+        "We don't want calls to get lost.", "No more calls falling through the cracks.",
+        "We want customers to stop calling the office.",
+    ])
+    def test_ordinary_talk(self, analyse, words):
+        assert not is_refused(analyse(f"Prospect: {words}", "Prospect: Send me a quote."))
+
+    @pytest.mark.parametrize("words", [
+        "I've taken you off the waiting list.", "I'll remove you from the old plan.",
+    ])
+    def test_a_rep_talking_about_another_list(self, analyse, words):
+        assert not is_refused(analyse(f"Rep: {words}", "Prospect: Great, send me a quote."))
+
+    @pytest.mark.parametrize("words", [
+        "Scratch that.", "We've changed our minds.", "Please cancel the meeting.",
+        "Tuesday won't work after all.", "Actually, don't bother.",
+    ])
+    def test_calling_the_day_off(self, analyse, words):
+        assert is_refused(analyse(
+            "Prospect: We're not interested.", "Rep: Tuesday?",
+            "Prospect: Tuesday works.", "Rep: OK.", f"Prospect: {words}",
+        ))

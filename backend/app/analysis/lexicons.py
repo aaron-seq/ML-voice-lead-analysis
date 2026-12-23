@@ -301,10 +301,13 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
     ],
     "not_interested": [
         # Requests not to be contacted are in `opt_out.py`.
-        ("not interested", 0.95), ("no thank you", 0.85),
+        ("not interested", 0.95), ("aren't interested", 0.95),
+        ("no longer interested", 0.95),
+        ("no thank you", 0.85), ("no thanks", 0.85),
     ],
     "not_a_fit": [
-        ("not a fit", 0.9), ("doesn't fit", 0.85),
+        ("not a fit", 0.9), ("not a good fit", 0.9), ("not the right fit", 0.9),
+        ("isn't a fit", 0.9), ("isn't a good fit", 0.9), ("doesn't fit", 0.85),
         ("not what we're looking for", 0.9), ("too small for us", 0.85),
         ("too big for us", 0.85), ("wrong department", 0.8),
     ],
@@ -334,9 +337,12 @@ SLOT_LEAD_INS: frozenset[str] = frozenset({
 # After agreeing a day: calling it off again. Only used to let an earlier
 # rejection stand.
 WITHDRAWAL_PHRASES: tuple[str, ...] = (
-    "changed my mind", "change my mind", "on second thought", "on second thoughts",
-    "cancel that", "cancel it", "forget it", "never mind", "nevermind", "scrap that",
-    "doesn't work after all", "can't make it after all",
+    "changed my mind", "changed our mind", "changed our minds",
+    "on second thought", "on second thoughts", "take that back",
+    "cancel that", "cancel it", "cancel the", "scrap that", "scratch that",
+    "forget it", "never mind", "nevermind", "leave it", "let's not",
+    "don't bother", "don't book",
+    "doesn't work after all", "won't work after all", "can't make it after all",
 )
 
 # Words before "you're not a fit" that show the rep is repeating, supposing or
