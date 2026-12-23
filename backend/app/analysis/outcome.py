@@ -145,6 +145,12 @@ def _clause_of(
 
 def _rejection_targets_a_schedule(text: str, match: PhraseMatch) -> bool:
     """Whether a rejection phrase is aimed at a date rather than the offering."""
+    # "Stop calling me every week" is an opt-out whatever follows it. "Don't call"
+    # is the exception: "don't call on Monday" does only rule out a day.
+    if match.phrase != "don't call" and any(
+        phrase in match.phrase for phrase in OPT_OUT_PHRASES
+    ):
+        return False
     # Within the clause: in "we're not interested. Don't schedule a demo" the
     # schedule belongs to the next statement.
     after = _clause_of(text, match).after

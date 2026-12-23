@@ -333,6 +333,22 @@ class TestRejectionTargeting:
     complaining that a *competitor* was too slow.
     """
 
+    @pytest.mark.parametrize("words", [
+        "Please stop calling me every week.",
+        "Take me off the Friday list.",
+        "Please remove me from Friday's list.",
+    ])
+    def test_an_opt_out_that_names_a_day_is_still_an_opt_out(self, engine, words):
+        result = analyse(engine, f"Rep: Hi, Sam from Acme.\nProspect: {words}\nRep: Okay.")
+        assert result.outcome.label is CallOutcomeLabel.NOT_INTERESTED
+        assert result.lead_score.band is LeadBand.DISQUALIFIED
+
+    def test_ruling_out_a_day_is_not_an_opt_out(self, engine):
+        result = analyse(
+            engine, "Rep: Hi, Sam from Acme.\nProspect: Don't call on Monday, I'm away."
+        )
+        assert result.lead_score.band is not LeadBand.DISQUALIFIED
+
     def test_a_schedule_complaint_is_not_a_rejection(self, engine):
         analysis = analyse(engine, (
             "Rep: What would you need to see to move forward?\n"
