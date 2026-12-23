@@ -49,7 +49,8 @@ be percent-encoded: `@` as `%40`, `/` as `%2F`.
 
 S3 credentials come from the standard AWS provider chain (instance role,
 environment, shared config). CallSense never accepts an access key as a setting,
-so keys cannot be logged or persisted by accident.
+so keys cannot be logged or persisted by accident. For another S3-compatible server,
+set `AWS_ENDPOINT_URL`; it has to support SSE-S3 encryption.
 
 ## Security
 

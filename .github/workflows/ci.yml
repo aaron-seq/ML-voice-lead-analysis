@@ -304,3 +304,25 @@ jobs:
           python -m venv /tmp/package && /tmp/package/bin/pip install -q ./backend
           cd /tmp && /tmp/package/bin/callsense analyse \
             "$GITHUB_WORKSPACE/examples/transcripts/northwind-discovery.txt"
+
+  docker:
+    name: Docker Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Score a call and open the dashboard
+        run: |
+          curl -sf -F file=@examples/transcripts/northwind-discovery.txt \
+            localhost:8000/api/v1/calls/upload | jq -e '.lead_band == "hot"'
+          curl -sf --retry 10 --retry-all-errors --retry-delay 1 -o /dev/null localhost:3000
+
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs
