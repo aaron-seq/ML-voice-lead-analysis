@@ -485,6 +485,11 @@ class TestBandBoundaries:
 
 
 class TestOutcome:
+    @pytest.mark.parametrize("day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"])
+    def test_proposed_weekdays_have_consistent_outcomes(self, engine, day):
+        analysis = analyse(engine, f"Rep: Does {day} work for a demo?\nProspect: Yes.\n")
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+
     @pytest.mark.parametrize("text,expected", [
         (QUALIFIED_CALL, CallOutcomeLabel.MEETING_BOOKED),
         (REJECTION_CALL, CallOutcomeLabel.NOT_INTERESTED),
