@@ -336,8 +336,8 @@ SLOT_LEAD_INS: frozenset[str] = frozenset({
     "oh", "next", "this", "i", "think", "guess",
 })
 
-# After agreeing a day: calling it off again. Only used to let an earlier
-# rejection stand.
+# After agreeing a day: calling it off again. These are candidates; the slot
+# history checks whether they refer to the agreed meeting.
 WITHDRAWAL_PHRASES: tuple[str, ...] = (
     "changed my mind", "changed our mind", "changed our minds",
     "on second thought", "on second thoughts", "take that back",
