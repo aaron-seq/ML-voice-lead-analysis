@@ -88,11 +88,15 @@ calling me every week". Nothing takes them back.
 | Condition | So this does not count |
 |---|---|
 | The same prospect agrees, after rejecting | A colleague agreeing, or anyone whose role is unknown |
-| They name a day: "Tuesday works" | "That works", "schedule a demo", "does Tuesday work?" |
+| They agree to a weekday, e.g. "Tuesday works" or "let's do Tuesday" | "That works", "schedule a demo", "does Tuesday work?" |
 | The phrase opens its clause | "I'll see if Tuesday works" |
 | They do not call it off again | "On second thought, cancel that" |
 | Nobody opted out anywhere in the call | "Take me off your list … Tuesday works" |
 | The seller did not turn the deal down | "You're not a fit for our plan" |
+
+Other weekday agreements include "see you Tuesday", "put me down for Friday"
+and "Wednesday at 3 is good". The last form accepts whole hours written as
+digits from 1 to 12.
 
 The same agreement also stops an earlier objection from disqualifying, though its
 penalty stays. Nothing is overridden silently: `outcome.superseded_rejection` has
@@ -102,7 +106,7 @@ the quote, and a warning names who said it.
 
 - *Stays disqualified:* a rep asking "so you're not interested?" whatever the answer,
   vendors known only by name ("Datadog said we're not a
-  fit"), and "let's do Tuesday", "Tuesday at ten works" or "next week works".
+  fit"), and "Tuesday at ten works" or "next week works".
 - *Disqualified by mistake:* a limited request, such as "don't call me at lunch" or "we
   need our vendor to stop emailing us".
 - *Refusal missed:* wordings the list does not have, such as "we'll pass" or "I'd
