@@ -490,6 +490,17 @@ class TestOutcome:
         analysis = analyse(engine, f"Rep: Does {day} work for a demo?\nProspect: Yes.\n")
         assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
 
+    @pytest.mark.parametrize("reply", [
+        "Let's do Tuesday?",
+        "I won't see you Tuesday.",
+        "Wednesday at 3 is not good.",
+        "Wednesday at 3 is good?",
+        "Don't put me down for Friday.",
+    ])
+    def test_declining_or_questioning_a_slot_is_not_a_booking(self, engine, reply):
+        analysis = analyse(engine, f"Rep: Any preference?\nProspect: {reply}\n")
+        assert analysis.outcome.label is not CallOutcomeLabel.MEETING_BOOKED
+
     @pytest.mark.parametrize("text,expected", [
         (QUALIFIED_CALL, CallOutcomeLabel.MEETING_BOOKED),
         (REJECTION_CALL, CallOutcomeLabel.NOT_INTERESTED),
@@ -969,6 +980,10 @@ class TestSupersededRejection:
         "Prospect: No problem, Thursday works.",
         "Prospect: Not Monday, but Friday works.",
         "Prospect: I think Wednesday works, what time?",
+        "Prospect: OK, let's do Tuesday.",
+        "Prospect: Alright, see you Tuesday.",
+        "Prospect: Sure, Wednesday at 3 is good.",
+        "Prospect: Put me down for Friday.",
     ])
     def test_naming_a_day_supersedes_the_same_prospects_rejection(self, engine, closing):
         analysis = analyse(engine, (
@@ -977,6 +992,7 @@ class TestSupersededRejection:
         ))
         assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
         assert analysis.outcome.superseded_rejection is not None
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
 
     @pytest.mark.parametrize("closing", [
         # Refused, doubted, conditional or asked, but not agreed.
@@ -988,6 +1004,16 @@ class TestSupersededRejection:
         "Prospect: Tuesday works? I don't think so.",
         "Prospect: Tuesday works for nobody here.",
         "Prospect: Does Tuesday work?",
+        "Prospect: Don't call me Tuesday.",
+        "Prospect: We did Tuesday already.",
+        "Prospect: Is Tuesday good?",
+        "Prospect: Let's not do Tuesday.",
+        "Prospect: Let's do Tuesday, shall we?",
+        "Prospect: Let's do Tuesday or Thursday.",
+        "Prospect: See you. Tuesday?",
+        "Prospect: I won't see you Tuesday.",
+        "Prospect: Wednesday at 3 is good?",
+        "Prospect: Don't put me down for Friday.",
         "Prospect: Do not put it in the calendar.",
         "Prospect: Please don't send me another calendar invite.",
         # Agreed, but with someone else.
@@ -1003,6 +1029,17 @@ class TestSupersededRejection:
         ))
         assert analysis.lead_score.band is LeadBand.DISQUALIFIED
         assert analysis.outcome.superseded_rejection is None
+
+    @pytest.mark.parametrize("phrase", sorted(lexicons.SLOT_AGREEMENT_PHRASES))
+    def test_each_slot_agreement_is_cited_when_it_reverses_a_refusal(self, engine, phrase):
+        analysis = analyse(engine, (
+            "Rep: Do you have a moment?\n"
+            "Prospect: We're not interested.\n"
+            f"Prospect: {phrase}.\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
+        assert analysis.lead_score.band is not LeadBand.DISQUALIFIED
+        assert analysis.outcome.evidence[0].matched_phrase == phrase
 
     @pytest.mark.parametrize("opt_out", [
         "Actually we're not interested, please take me off your list and don't "

@@ -271,6 +271,21 @@ OBJECTION_PLAYBOOK: dict[ObjectionCategory, str] = {
 # Outcome detection
 # --------------------------------------------------------------------------
 
+# Only a commitment to a named day can take a rejection back. Keep the whole
+# phrase so "Wednesday at 3" alone and "Wednesday at 3 is not good" cannot match.
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday")
+SLOT_AGREEMENT_PHRASES: frozenset[str] = frozenset(
+    phrase
+    for day in _WEEKDAYS
+    for phrase in (
+        f"{day} works",
+        f"let's do {day}",
+        f"see you {day}",
+        f"put me down for {day}",
+        *(f"{day} at {hour} is good" for hour in range(1, 13)),
+    )
+)
+
 OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
     "meeting_booked": [
         ("i'll send an invite", 0.95), ("send you an invite", 0.95),
@@ -283,9 +298,8 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
         ("next week works", 0.85), ("meeting next", 0.8),
         # Agreeing to a proposed slot is how meetings actually get booked in
         # conversation; the phrasing above only covered the rep's side.
-        ("monday works", 0.9), ("tuesday works", 0.9),
-        ("wednesday works", 0.9), ("thursday works", 0.9),
-        ("friday works", 0.9), ("that works", 0.7),
+        *((phrase, 0.9) for phrase in sorted(SLOT_AGREEMENT_PHRASES)),
+        ("that works", 0.7),
         ("works for me", 0.8), ("let's do that", 0.7),
         ("lets do that", 0.7), ("put fifteen minutes in", 0.85),
         ("put some time in", 0.85), ("get something in the diary", 0.9),
@@ -320,16 +334,7 @@ OUTCOME_PHRASES: dict[str, list[tuple[str, float]]] = {
     ],
 }
 
-# The only phrases that can take a rejection back: they name a day. The rest of
-# "meeting_booked" does not say that *this* prospect agreed to meet *us*: "see
-# you on", "schedule a demo" (with whom?), "put it in the calendar" (don't).
-# "Does tuesday work" is left out as well, being a question, not an agreement.
-SLOT_AGREEMENT_PHRASES: frozenset[str] = frozenset({
-    "monday works", "tuesday works", "wednesday works", "thursday works",
-    "friday works",
-})
-
-# Words that may come before the day without changing what was agreed.
+# Words that may come before the agreement without changing what was agreed.
 SLOT_LEAD_INS: frozenset[str] = frozenset({
     "yes", "yeah", "yep", "ok", "okay", "sure", "fine", "alright", "great",
     "perfect", "well", "actually", "honestly", "then", "and", "but", "so",

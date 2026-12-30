@@ -56,7 +56,10 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 # the end of a sentence, and the parser keeps speech it used to drop (wrapped
 # lines, name-and-timestamp headers, numeric cues, AWS punctuation). AssemblyAI
 # timings are read as milliseconds.
-ENGINE_VERSION = "1.3.0"
+#
+# 1.4.0: more ways of agreeing a weekday can reverse a refusal (issue #50).
+# A negated or questioned slot no longer books a meeting on its own.
+ENGINE_VERSION = "1.4.0"
 
 # Bumped whenever the shape of these models changes incompatibly. Adding
 # `CallAnalysis.dynamics` with a default is additive -- rows written under

@@ -132,6 +132,7 @@ class _Clause(NamedTuple):
     after: list[str]
     following: list[str]
     is_question: bool
+    spans_break: bool
 
 
 # No rule below looks further than this from the match. The limit keeps the cost
@@ -163,6 +164,7 @@ class _Clauses:
             after=tokens[end:end + _REACH],
             following=(self.tokens[i + 1:i + 2] or [[]])[0][:_REACH],
             is_question=self._questions[i],
+            spans_break=end > len(tokens),
         )
 
 
@@ -181,6 +183,14 @@ class _Utterance:
     @cached_property
     def sentences(self) -> _Clauses:
         return _Clauses(self.seg.text, _SENTENCE_BREAK)
+
+    def outcomes(self) -> list[PhraseMatch]:
+        # A question or refusal like "don't put me down for Friday" cannot
+        # book a meeting even when there is no earlier rejection to reverse.
+        return [
+            match for match in _OUTCOME_MATCHER.find(self.tokens)
+            if match.phrase not in SLOT_AGREEMENT_PHRASES or _is_agreement(self, match)
+        ]
 
     def opt_outs(self, *, by_rep: bool) -> list[PhraseMatch]:
         """Requests not to be contacted, or the rep's word that they will not."""
@@ -335,8 +345,8 @@ def slot_agreements(transcript: Transcript) -> dict[str, Position]:
             return {}
         if seg.role is SpeakerRole.PROSPECT:
             speaker = seg.speaker.lower()
-            for match in _OUTCOME_MATCHER.find(said.tokens):
-                if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(said, match):
+            for match in said.outcomes():
+                if match.phrase in SLOT_AGREEMENT_PHRASES:
                     agreements[speaker] = (seg.index, match.start)
             withdrawn = _WITHDRAWAL_MATCHER.find(said.tokens)
             if withdrawn and agreements.get(speaker, _NEVER) < (
@@ -354,9 +364,17 @@ def _is_agreement(said: _Utterance, match: PhraseMatch) -> bool:
     of every way to say something other than yes.
     """
     clause = said.clauses.around(match)
-    if clause.is_question or not SLOT_LEAD_INS.issuperset(clause.before):
+    # The matcher ignores punctuation, so "See you. Tuesday?" can look like
+    # a single commitment even though the day belongs to a separate question.
+    if clause.spans_break or clause.is_question:
         return False
-    if (NEGATORS | {"if", "unless"}) & set(clause.after):
+    if not SLOT_LEAD_INS.issuperset(clause.before):
+        return False
+    if (NEGATORS | {"if", "unless", "or"}) & set(clause.after):
+        return False
+    # "Let's do Tuesday, shall we?" asks for agreement. "What time?" after
+    # accepting the day only asks about the time.
+    if clause.following in (["shall", "we"], ["can", "we"], ["should", "we"]):
         return False
     # "Tuesday works better for them" is somebody else's meeting.
     after = clause.after[:-1] if clause.after[-2:] == ["for", "that"] else clause.after
@@ -504,7 +522,7 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
             opt_outs += said.opt_outs(by_rep=False)
         if seg.role is not SpeakerRole.PROSPECT:
             opt_outs += said.opt_outs(by_rep=True)
-        for match in [*opt_outs, *_OUTCOME_MATCHER.find(said.tokens)]:
+        for match in [*opt_outs, *said.outcomes()]:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
 
