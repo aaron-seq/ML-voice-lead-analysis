@@ -185,11 +185,11 @@ class _Utterance:
         return _Clauses(self.seg.text, _SENTENCE_BREAK)
 
     def outcomes(self) -> list[PhraseMatch]:
-        # A question or refusal like "don't put me down for Friday" cannot
-        # book a meeting even when there is no earlier rejection to reverse.
+        # Only the prospect can accept a slot. The rep may just be proposing it.
         return [
             match for match in _OUTCOME_MATCHER.find(self.tokens)
-            if match.phrase not in SLOT_AGREEMENT_PHRASES or _is_agreement(self, match)
+            if match.phrase not in SLOT_AGREEMENT_PHRASES
+            or (self.seg.role is SpeakerRole.PROSPECT and _is_agreement(self, match))
         ]
 
     def opt_outs(self, *, by_rep: bool) -> list[PhraseMatch]:

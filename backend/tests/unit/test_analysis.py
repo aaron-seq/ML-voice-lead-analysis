@@ -490,6 +490,13 @@ class TestOutcome:
         analysis = analyse(engine, f"Rep: Does {day} work for a demo?\nProspect: Yes.\n")
         assert analysis.outcome.label is CallOutcomeLabel.MEETING_BOOKED
 
+    def test_the_rep_cannot_accept_a_slot_for_the_prospect(self, engine):
+        analysis = analyse(engine, (
+            "Rep: Let's do Tuesday.\n"
+            "Prospect: What does it cost per seat?\n"
+        ))
+        assert analysis.outcome.label is CallOutcomeLabel.NO_CLEAR_OUTCOME
+
     @pytest.mark.parametrize("reply", [
         "Let's do Tuesday?",
         "I won't see you Tuesday.",
