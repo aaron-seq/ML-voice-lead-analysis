@@ -12,8 +12,8 @@
 
 # ~200 MB with numpy/scipy. Two orders of magnitude smaller than the torch
 # stack, and enough for a linear model over TF-IDF n-grams.
-scikit-learn==1.9.0
-joblib==1.5.2
+scikit-learn==1.9.1
+joblib==1.6.0
 
 # Transformer sentiment is a separate, heavier opt-in (~2.5 GB + model
 # download). Uncomment only if you have measured that it helps your data.
