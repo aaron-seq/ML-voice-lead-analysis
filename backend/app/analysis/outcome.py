@@ -132,6 +132,7 @@ class _Clause(NamedTuple):
     after: list[str]
     following: list[str]
     is_question: bool
+    contains_match: bool
 
 
 # No rule below looks further than this from the match. The limit keeps the cost
@@ -163,6 +164,7 @@ class _Clauses:
             after=tokens[end:end + _REACH],
             following=(self.tokens[i + 1:i + 2] or [[]])[0][:_REACH],
             is_question=self._questions[i],
+            contains_match=end <= len(tokens),
         )
 
 
@@ -314,15 +316,60 @@ Position = tuple[int, int]
 _NEVER: Position = (sys.maxsize, 0)
 
 
-def slot_agreements(transcript: Transcript) -> dict[str, Position]:
-    """Where each prospect last agreed to a named day, keyed by speaker.
+class _SlotHistory(NamedTuple):
+    agreements: dict[str, Position]
+    last_withdrawal: Position | None
+    withdrawal_evidence: Evidence | None
 
-    A prospect who says no and then agrees a day has changed their mind, so
-    this is what can take a rejection back. The cost of getting it wrong is
-    contacting someone who refused, hence the narrow reading: anything unclear
-    is not an agreement, and the rejection stands.
-    """
+
+_MEETING_OBJECTS = frozenset({"meeting", "demo", "call", "appointment", "invite", "slot"})
+
+
+def _is_slot_withdrawal(said: _Utterance, match: PhraseMatch) -> bool:
+    """A change of mind must concern the booked day, not another deal."""
+    if match.skips:
+        return False
+    # These are direct withdrawals only as whole sentences. Looking beyond
+    # commas keeps "On second thought, no rush" and hypothetical requests out.
+    if match.phrase in {"on second thought", "on second thoughts"}:
+        sentence = said.sentences.around(match)
+        return (sentence.contains_match and not sentence.before
+                and sentence.after == ["no"] and not sentence.is_question)
+    if match.phrase in {"cancel that", "cancel it"}:
+        sentence = said.sentences.around(match)
+        if sentence.contains_match and not sentence.after and (
+            sentence.before in (["can", "you"], ["could", "you"])
+            or (sentence.before == ["no"] and not sentence.is_question)
+        ):
+            return True
+    clause = said.clauses.around(match)
+    if (
+        clause.is_question
+        or (NEGATORS | {"if", "unless", "said", "told", "asked", "heard"})
+        & set(clause.before)
+    ):
+        return False
+    if set(VENDOR_NOUNS) & {*clause.before, *clause.after}:
+        return False
+    if match.phrase == "cancel the":
+        after = clause.after
+        if after[:1] in (["scheduled"], ["planned"]):
+            after = after[1:]
+        return bool(after and after[0] in _MEETING_OBJECTS)
+    if match.phrase in {"cancel it", "cancel that"} and clause.after:
+        # An explicit different object ("cancel that contract") or an
+        # unrelated complement ("cancel it with our old vendor") is not this
+        # meeting. Only accept a meeting object or a short direct coda.
+        return clause.after[0] in _MEETING_OBJECTS or " ".join(clause.after) in {
+            "please", "for now", "after all", "instead", "then", "today",
+        }
+    return True
+
+
+def _slot_history(transcript: Transcript) -> _SlotHistory:
     agreements: dict[str, Position] = {}
+    last_withdrawal: Position | None = None
+    withdrawal_evidence: Evidence | None = None
     for seg in transcript.segments:
         said = _Utterance(seg)
         if (
@@ -332,18 +379,46 @@ def slot_agreements(transcript: Transcript) -> dict[str, Position]:
             or any(not found.skips for found in _OPT_OUT_MATCHER.find(said.tokens))
         ):
             # An opt-out is final. "Tuesday works" may even be the removal date.
-            return {}
-        if seg.role is SpeakerRole.PROSPECT:
-            speaker = seg.speaker.lower()
-            for match in _OUTCOME_MATCHER.find(said.tokens):
-                if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(said, match):
-                    agreements[speaker] = (seg.index, match.start)
-            withdrawn = _WITHDRAWAL_MATCHER.find(said.tokens)
-            if withdrawn and agreements.get(speaker, _NEVER) < (
-                seg.index, withdrawn[-1].start
-            ):
+            return _SlotHistory({}, last_withdrawal, withdrawal_evidence)
+        if seg.role is not SpeakerRole.PROSPECT:
+            continue
+        speaker = seg.speaker.lower()
+        booked = [
+            match for match in _OUTCOME_MATCHER.find(said.tokens)
+            if match.phrase in SLOT_AGREEMENT_PHRASES and _is_agreement(said, match)
+        ]
+        withdrawn = [
+            match for match in _WITHDRAWAL_MATCHER.find(said.tokens)
+            if _is_slot_withdrawal(said, match)
+        ]
+        # A single turn may agree, cancel and rebook, in that order.
+        for match in sorted([*booked, *withdrawn], key=lambda m: m.start):
+            position = (seg.index, match.start)
+            if match.phrase in SLOT_AGREEMENT_PHRASES:
+                agreements[speaker] = position
+            elif speaker in agreements:
                 del agreements[speaker]
-    return agreements
+                last_withdrawal = position
+                withdrawal_evidence = Evidence(
+                    segment_index=seg.index,
+                    quote=quote_around(seg.text, said.words, match),
+                    speaker=seg.speaker,
+                    role=seg.role,
+                    start_s=seg.start_s,
+                    matched_phrase=match.phrase,
+                )
+    return _SlotHistory(agreements, last_withdrawal, withdrawal_evidence)
+
+
+def slot_agreements(transcript: Transcript) -> dict[str, Position]:
+    """Where each prospect last agreed to a named day, keyed by speaker.
+
+    A prospect who says no and then agrees a day has changed their mind, so
+    this is what can take a rejection back. The cost of getting it wrong is
+    contacting someone who refused, hence the narrow reading: anything unclear
+    is not an agreement, and the rejection stands.
+    """
+    return _slot_history(transcript).agreements
 
 
 def _is_agreement(said: _Utterance, match: PhraseMatch) -> bool:
@@ -486,7 +561,14 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
     scores: dict[str, float] = defaultdict(float)
     evidence: dict[str, list[Evidence]] = defaultdict(list)
 
-    agreements = slot_agreements(transcript)
+    history = _slot_history(transcript)
+    agreements = history.agreements
+    # A different prospect's still-standing agreement is not theirs to cancel.
+    # Otherwise discard stale booking evidence, and require a new concrete
+    # agreement before accepting even the rep's later generic offer to meet.
+    withdrawn = history.last_withdrawal
+    if withdrawn is not None and agreements and min(agreements.values()) < withdrawn:
+        withdrawn = None
     polite = _polite_closes(transcript, agreements)
     said_at: dict[Position, Evidence] = {}
     # (in the prospect's own words, phrase weight, evidence)
@@ -507,6 +589,11 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
         for match in [*opt_outs, *_OUTCOME_MATCHER.find(said.tokens)]:
             label: str = match.key  # type: ignore[assignment]
             weight = match.weight
+            if (
+                label == CallOutcomeLabel.MEETING_BOOKED.value and withdrawn is not None
+                and (not agreements or (seg.index, match.start) <= withdrawn)
+            ):
+                continue
 
             # A rejection aimed at a date, at another vendor or at "anything
             # else?" is not a rejection of the offering, and a rejection
@@ -551,7 +638,11 @@ def classify_outcome(transcript: Transcript) -> CallOutcome:
                     rejection_stands = True
 
     if not scores:
-        return CallOutcome(label=CallOutcomeLabel.NO_CLEAR_OUTCOME, confidence=0.35)
+        return CallOutcome(
+            label=CallOutcomeLabel.NO_CLEAR_OUTCOME,
+            confidence=0.35,
+            evidence=[history.withdrawal_evidence] if history.withdrawal_evidence else [],
+        )
 
     def rank(label: str) -> tuple[int, float]:
         return (_OUTCOME_PRECEDENCE.get(label, 0), scores[label])
