@@ -309,6 +309,17 @@ class TestEverydayWordings:
 
 
 class TestCancelledMeeting:
+
+    @pytest.mark.parametrize("words", [
+        "Can you cancel that?", "On second thought, no.", "No cancel that.",
+    ])
+    def test_direct_withdrawal_restores_the_prior_refusal(self, analyse, words):
+        analysis = analyse("Prospect: We're not interested.", "Rep: Tuesday?",
+                           "Prospect: Tuesday works.", "Rep: OK.", f"Prospect: {words}")
+        assert analysis.outcome.label is CallOutcomeLabel.NOT_INTERESTED
+        assert is_refused(analysis)
+        assert not any("Send the calendar invite" in a.action for a in analysis.next_actions)
+
     @pytest.mark.parametrize("words", [
         "On second thought, cancel that.", "Actually, I changed my mind.",
         "Tuesday doesn't work after all.", "Please cancel the meeting.",
@@ -325,6 +336,9 @@ class TestCancelledMeeting:
         "Don't cancel it.", "If we cancel it, I'll tell you.",
         "Our vendor said cancel that.", "On second thought, let's discuss pricing too.",
         "On second thought, we'll cancel it with our old vendor.",
+        "Can you cancel that contract?", "Did you cancel that?", "Can you cancel? That order.",
+        "No cancel that order.", "No don't cancel that.", "On second thought, no rush.",
+        "If we need to, can you cancel that?", "On second thought, no?",
     ])
     def test_other_cancellation_does_not_undo_booking(self, analyse, words):
         assert analyse("Prospect: Tuesday works.", f"Prospect: {words}").outcome.label is (

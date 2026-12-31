@@ -132,6 +132,7 @@ class _Clause(NamedTuple):
     after: list[str]
     following: list[str]
     is_question: bool
+    contains_match: bool
 
 
 # No rule below looks further than this from the match. The limit keeps the cost
@@ -163,6 +164,7 @@ class _Clauses:
             after=tokens[end:end + _REACH],
             following=(self.tokens[i + 1:i + 2] or [[]])[0][:_REACH],
             is_question=self._questions[i],
+            contains_match=end <= len(tokens),
         )
 
 
@@ -325,16 +327,27 @@ _MEETING_OBJECTS = frozenset({"meeting", "demo", "call", "appointment", "invite"
 
 def _is_slot_withdrawal(said: _Utterance, match: PhraseMatch) -> bool:
     """A change of mind must concern the booked day, not another deal."""
+    if match.skips:
+        return False
+    # These are direct withdrawals only as whole sentences. Looking beyond
+    # commas keeps "On second thought, no rush" and hypothetical requests out.
+    if match.phrase in {"on second thought", "on second thoughts"}:
+        sentence = said.sentences.around(match)
+        return (sentence.contains_match and not sentence.before
+                and sentence.after == ["no"] and not sentence.is_question)
+    if match.phrase in {"cancel that", "cancel it"}:
+        sentence = said.sentences.around(match)
+        if sentence.contains_match and not sentence.after and (
+            sentence.before in (["can", "you"], ["could", "you"])
+            or (sentence.before == ["no"] and not sentence.is_question)
+        ):
+            return True
     clause = said.clauses.around(match)
     if (
-        clause.is_question or match.skips
+        clause.is_question
         or (NEGATORS | {"if", "unless", "said", "told", "asked", "heard"})
         & set(clause.before)
     ):
-        return False
-    # A change-of-topic marker alone need not retract anything, e.g. "On
-    # second thought, let's also discuss pricing".
-    if match.phrase in {"on second thought", "on second thoughts"}:
         return False
     if set(VENDOR_NOUNS) & {*clause.before, *clause.after}:
         return False
