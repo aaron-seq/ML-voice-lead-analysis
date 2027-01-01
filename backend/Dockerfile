@@ -1,6 +1,6 @@
 # Slim image: the engine has no heavyweight ML dependencies, so no compiler
 # toolchain or model download is needed at build time.
-FROM python:3.11-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
